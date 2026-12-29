@@ -1,16 +1,42 @@
 ﻿@inherits LayoutComponentBase
-<div class="page">
-    <div class="sidebar">
-        <NavMenu />
-    </div>
+@using WarehouseNav.Shared.Enums
+@using WarehouseNav.Web.Services
+@inject AuthStateService Auth
+@inject NavigationManager Nav
 
-    <main>
-        <div class="top-row px-4">
-            <a href="https://learn.microsoft.com/aspnet/core/" target="_blank">About</a>
+<div class="app-shell">
+    <header class="top-bar">
+        <div class="brand">WarehouseNav</div>
+        <nav class="top-nav">
+            <a href="/navigate">Navigasi Operator</a>
+            @if (Auth.IsInRole(UserRole.Admin))
+            {
+                <a href="/admin/editor">Admin Map Editor</a>
+            }
+        </nav>
+        <div class="user-box">
+            @if (Auth.IsAuthenticated)
+            {
+                <span>@Auth.CurrentUser!.FullName (@Auth.CurrentUser.Role)</span>
+                <button class="btn btn-sm btn-outline-light" @onclick="LogoutAsync">Keluar</button>
+            }
+            else
+            {
+                <a class="btn btn-sm btn-primary" href="/login">Login</a>
+            }
         </div>
-
-        <article class="content px-4">
-            @Body
-        </article>
-    </main>
+    </header>
+    <div class="app-body">
+        @Body
+    </div>
 </div>
+
+@code {
+    protected override void OnInitialized() => Auth.OnChange += StateHasChanged;
+
+    private async Task LogoutAsync()
+    {
+        await Auth.LogoutAsync();
+        Nav.NavigateTo("/login");
+    }
+}

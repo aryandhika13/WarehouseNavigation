@@ -1,0 +1,404 @@
+﻿@page "/admin/editor"
+@using WarehouseNav.Shared.DTOs
+@using WarehouseNav.Shared.Enums
+@using WarehouseNav.Shared.Geometry
+@using WarehouseNav.Shared.Validation
+@using WarehouseNav.Web.Components
+@using WarehouseNav.Web.Rendering
+@using WarehouseNav.Web.Services
+@inject WarehouseApiClient Api
+@inject AuthStateService Auth
+@inject IConfiguration Config
+
+@if (!Auth.IsInRole(UserRole.Admin))
+{
+    <div class="alert alert-danger m-3">
+        Halaman ini hanya dapat diakses oleh role <strong>Admin</strong>.
+    </div>
+}
+else
+{
+    <div class="workspace-grid">
+        <aside class="side-panel">
+            <h5>Admin Map Editor</h5>
+            <div class="small text-muted mb-2">
+                Layout v@(_layoutVersion) • Grid @(_gridSize)m • Tahan <code>Shift + Drag</code> untuk geser Rak/Node terpilih.
+            </div>
+
+            <!-- Toolbar Mode -->
+            <div class="panel-section">
+                <label class="form-label small">Tool Aktif</label>
+                <div class="tool-grid">
+                    @foreach (var tool in Enum.GetValues<EditorTool>())
+                    {
+                        <button class="btn btn-sm @(_tool == tool ? "btn-primary" : "btn-outline-secondary")"
+                                @onclick="() => SelectTool(tool)">
+                            @tool
+                        </button>
+                    }
+                </div>
+            </div>
+
+            <!-- Inspector Properti Objek Terpilih -->
+            @if (SelectedRack is { } rack)
+            {
+                <div class="panel-section">
+                    <strong class="small">Properti Rak @rack.Code</strong>
+                    <div class="mt-1">
+                        <label class="small">Kode Rak</label>
+                        <input class="form-control form-control-sm" value="@rack.Code"
+                               @onchange="e => UpdateSelectedRack(rack with { Code = e.Value?.ToString() ?? rack.Code })" />
+                    </div>
+                    <div class="row g-1 mt-1">
+                        <div class="col">
+                            <label class="small">Bay</label>
+                            <input type="number" min="1" max="20" class="form-control form-control-sm" value="@rack.BayCount"
+                                   @onchange="e => UpdateSelectedRack(rack with { BayCount = Math.Max(1, int.Parse(e.Value!.ToString()!)) })" />
+                        </div>
+                        <div class="col">
+                            <label class="small">Level</label>
+                            <input type="number" min="1" max="10" class="form-control form-control-sm" value="@rack.LevelCount"
+                                   @onchange="e => UpdateSelectedRack(rack with { LevelCount = Math.Max(1, int.Parse(e.Value!.ToString()!)) })" />
+                        </div>
+                    </div>
+                    <div class="mt-1">
+                        <label class="small">AccessNodeId</label>
+                        <select class="form-select form-select-sm" value="@rack.AccessNodeId"
+                                @onchange="e => UpdateSelectedRack(rack with { AccessNodeId = Guid.Parse(e.Value!.ToString()!) })">
+                            @foreach (var n in _nodes)
+                            {
+                                <option value="@n.Id">@(n.Label ?? n.NodeType.ToString()) (@n.PosX, @n.PosY)</option>
+                            }
+                        </select>
+                    </div>
+                    <button class="btn btn-outline-danger btn-sm w-100 mt-2" @onclick="DeleteSelectedRack">Hapus Rak</button>
+                </div>
+            }
+            else if (SelectedEdge is { } edge)
+            {
+                <div class="panel-section">
+                    <strong class="small">Properti NavEdge</strong>
+                    <div class="mt-1">
+                        <label class="small">Nama Lorong</label>
+                        <input class="form-control form-control-sm" value="@edge.AisleName"
+                               @onchange="e => UpdateSelectedEdge(edge with { AisleName = e.Value?.ToString() })" />
+                    </div>
+                    <div class="mt-1">
+                        <label class="small">MaxWidthMeters</label>
+                        <input type="number" step="0.1" min="0.5" class="form-control form-control-sm" value="@edge.MaxWidthMeters"
+                               @onchange="e => UpdateSelectedEdge(edge with { MaxWidthMeters = double.Parse(e.Value!.ToString()!, System.Globalization.CultureInfo.InvariantCulture) })" />
+                    </div>
+                    <div class="form-check mt-2">
+                        <input class="form-check-input" type="checkbox" checked="@edge.IsOneWay"
+                               @onchange="e => UpdateSelectedEdge(edge with { IsOneWay = (bool)e.Value! })" />
+                        <label class="form-check-label small">One-Way Aisle (Forklift)</label>
+                    </div>
+                    <button class="btn btn-outline-danger btn-sm w-100 mt-2" @onclick="DeleteSelectedEdge">Hapus Edge</button>
+                </div>
+            }
+            else if (SelectedNode is { } node)
+            {
+                <div class="panel-section">
+                    <strong class="small">Properti NavNode (@node.PosX, @node.PosY)</strong>
+                    <div class="mt-1">
+                        <label class="small">Label</label>
+                        <input class="form-control form-control-sm" value="@node.Label"
+                               @onchange="e => UpdateSelectedNode(node with { Label = e.Value?.ToString() })" />
+                    </div>
+                    <div class="mt-1">
+                        <label class="small">QR Code (opsional)</label>
+                        <input class="form-control form-control-sm" value="@node.QrCode"
+                               @onchange="e => UpdateSelectedNode(node with { QrCode = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString()!.Trim() })" />
+                    </div>
+                    <button class="btn btn-outline-danger btn-sm w-100 mt-2" @onclick="DeleteSelectedNode">Hapus Node</button>
+                </div>
+            }
+
+            <!-- Hasil Validasi Client-Side -->
+            <div class="panel-section">
+                <strong class="small">Validasi Konektivitas Graph</strong>
+                @if (_validation.IsValid)
+                {
+                    <div class="text-success small mt-1">✓ Graph valid — siap dipublikasikan.</div>
+                }
+                else
+                {
+                    <ul class="text-danger small ps-3 mt-1 mb-0">
+                        @foreach (var err in _validation.Errors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                }
+
+                <button class="btn btn-success btn-sm w-100 mt-2"
+                        disabled="@(!_validation.IsValid || _publishing)"
+                        @onclick="PublishLayoutAsync">
+                    @(_publishing ? "Menyimpan..." : "Publish Layout")
+                </button>
+
+                @if (!string.IsNullOrEmpty(_publishMessage))
+                {
+                    <div class="alert alert-info py-1 px-2 small mt-2">@_publishMessage</div>
+                }
+            </div>
+        </aside>
+
+        <main class="canvas-pane">
+            <WarehouseMapCanvas @ref="_canvasRef"
+                                State="_renderState"
+                                EnableEntityDrag="true"
+                                OnCanvasClick="HandleEditorClick"
+                                OnWorldDrag="HandleWorldDrag" />
+        </main>
+    </div>
+}
+
+@code {
+    private enum EditorTool { Select, AddRack, AddNode, ConnectEdge, SetAccessNode }
+
+    private WarehouseMapCanvas? _canvasRef;
+    private readonly WarehouseMapRenderState _renderState = new() { ShowGrid = true, ShowNodesAndEdges = true };
+
+    private Guid _warehouseId;
+    private int _layoutVersion = 1;
+    private double _gridSize = 1.0;
+    private double _widthMeters = 40;
+    private double _heightMeters = 24;
+    private string _whCode = "WH";
+    private string _whName = "Warehouse";
+
+    private List<ZoneDto> _zones = [];
+    private List<RackDto> _racks = [];
+    private List<NavNodeDto> _nodes = [];
+    private List<NavEdgeDto> _edges = [];
+
+    private EditorTool _tool = EditorTool.Select;
+    private Guid? _edgeStartNodeId;
+    private GraphValidationResult _validation = new(true, []);
+    private bool _publishing;
+    private string? _publishMessage;
+
+    private RackDto? SelectedRack => _racks.FirstOrDefault(r => r.Id == _renderState.SelectedRackId);
+    private NavEdgeDto? SelectedEdge => _edges.FirstOrDefault(e => e.Id == _renderState.SelectedEdgeId);
+    private NavNodeDto? SelectedNode => _nodes.FirstOrDefault(n => n.Id == _renderState.SelectedNodeId);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsInRole(UserRole.Admin)) return;
+
+        _warehouseId = Auth.CurrentUser?.DefaultWarehouseId
+            ?? Guid.Parse(Config["DefaultWarehouseId"] ?? "10000000-0000-0000-0000-000000000001");
+
+        var map = await Api.GetMapAsync(_warehouseId, forceRefresh: true);
+        if (map is null) return;
+
+        _whCode = map.Code;
+        _whName = map.Name;
+        _widthMeters = map.WidthMeters;
+        _heightMeters = map.HeightMeters;
+        _gridSize = map.GridSizeMeters;
+        _layoutVersion = map.LayoutVersion;
+
+        _zones = map.Zones.ToList();
+        _racks = map.Racks.ToList();
+        _nodes = map.Nodes.ToList();
+        _edges = map.Edges.ToList();
+
+        SyncMapAndValidate();
+    }
+
+    private void SelectTool(EditorTool tool)
+    {
+        _tool = tool;
+        _edgeStartNodeId = null;
+    }
+
+    private void HandleEditorClick(MapHitResult hit)
+    {
+        _publishMessage = null;
+        var (sx, sy) = GridGeometryHelper.SnapToGrid(hit.WorldX, hit.WorldY, _gridSize);
+
+        switch (_tool)
+        {
+            case EditorTool.Select:
+                _renderState.SelectedRackId = hit.RackId;
+                _renderState.SelectedEdgeId = hit.EdgeId;
+                _renderState.SelectedNodeId = hit.NodeId;
+                break;
+
+            case EditorTool.AddNode:
+                var newNode = new NavNodeDto(Guid.NewGuid(), sx, sy, NodeType.Aisle, $"Node-{_nodes.Count + 1}", null, true);
+                _nodes.Add(newNode);
+                _renderState.SelectedNodeId = newNode.Id;
+                _renderState.SelectedRackId = null;
+                _renderState.SelectedEdgeId = null;
+                break;
+
+            case EditorTool.AddRack:
+                if (_zones.Count == 0) return;
+                var nearestNode = _nodes.OrderBy(n => GridGeometryHelper.EuclideanDistance(sx, sy, n.PosX, n.PosY)).FirstOrDefault();
+                var rackCode = $"R{_racks.Count + 1:D2}";
+                var newRack = new RackDto(
+                    Guid.NewGuid(), _zones[0].Id, nearestNode?.Id ?? Guid.Empty,
+                    rackCode, sx, sy, 2.5, 4.0, 0, 3, 3);
+                _racks.Add(newRack);
+                _renderState.SelectedRackId = newRack.Id;
+                _renderState.SelectedNodeId = null;
+                _renderState.SelectedEdgeId = null;
+                break;
+
+            case EditorTool.ConnectEdge:
+                if (hit.Type != MapHitType.Node || !hit.NodeId.HasValue) return;
+                if (_edgeStartNodeId is null)
+                {
+                    _edgeStartNodeId = hit.NodeId.Value;
+                    _renderState.SelectedNodeId = hit.NodeId.Value;
+                }
+                else if (_edgeStartNodeId != hit.NodeId.Value)
+                {
+                    var n1 = _nodes.First(n => n.Id == _edgeStartNodeId.Value);
+                    var n2 = _nodes.First(n => n.Id == hit.NodeId.Value);
+                    var dist = Math.Max(0.5, Math.Round(GridGeometryHelper.EuclideanDistance(n1.PosX, n1.PosY, n2.PosX, n2.PosY), 2));
+                    var newEdge = new NavEdgeDto(Guid.NewGuid(), n1.Id, n2.Id, dist, false, 3.0, 1.0, "Lorong Baru", false);
+                    _edges.Add(newEdge);
+                    _renderState.SelectedEdgeId = newEdge.Id;
+                    _edgeStartNodeId = null;
+                }
+                break;
+
+            case EditorTool.SetAccessNode:
+                if (SelectedRack is { } targetRack && hit.Type == MapHitType.Node && hit.NodeId.HasValue)
+                {
+                    UpdateSelectedRack(targetRack with { AccessNodeId = hit.NodeId.Value });
+                    _tool = EditorTool.Select;
+                }
+                break;
+        }
+
+        SyncMapAndValidate();
+    }
+
+    private void HandleWorldDrag((double WorldX, double WorldY) pos)
+    {
+        var (sx, sy) = GridGeometryHelper.SnapToGrid(pos.WorldX, pos.WorldY, _gridSize);
+
+        if (SelectedRack is { } rack)
+        {
+            UpdateSelectedRack(rack with { PosX = sx, PosY = sy });
+        }
+        else if (SelectedNode is { } node)
+        {
+            UpdateSelectedNode(node with { PosX = sx, PosY = sy });
+            // Hitung ulang panjang edge yang terhubung ke node ini
+            for (var i = 0; i < _edges.Count; i++)
+            {
+                var e = _edges[i];
+                if (e.FromNodeId == node.Id || e.ToNodeId == node.Id)
+                {
+                    var a = _nodes.First(n => n.Id == e.FromNodeId);
+                    var b = _nodes.First(n => n.Id == e.ToNodeId);
+                    var dist = Math.Max(0.5, Math.Round(GridGeometryHelper.EuclideanDistance(a.PosX, a.PosY, b.PosX, b.PosY), 2));
+                    _edges[i] = e with { DistanceMeters = dist };
+                }
+            }
+            SyncMapAndValidate();
+        }
+    }
+
+    private void UpdateSelectedRack(RackDto updated)
+    {
+        var idx = _racks.FindIndex(r => r.Id == updated.Id);
+        if (idx >= 0) _racks[idx] = updated;
+        SyncMapAndValidate();
+    }
+
+    private void UpdateSelectedEdge(NavEdgeDto updated)
+    {
+        var idx = _edges.FindIndex(e => e.Id == updated.Id);
+        if (idx >= 0) _edges[idx] = updated;
+        SyncMapAndValidate();
+    }
+
+    private void UpdateSelectedNode(NavNodeDto updated)
+    {
+        var idx = _nodes.FindIndex(n => n.Id == updated.Id);
+        if (idx >= 0) _nodes[idx] = updated;
+        SyncMapAndValidate();
+    }
+
+    private void DeleteSelectedRack()
+    {
+        if (_renderState.SelectedRackId is null) return;
+        _racks.RemoveAll(r => r.Id == _renderState.SelectedRackId);
+        _renderState.SelectedRackId = null;
+        SyncMapAndValidate();
+    }
+
+    private void DeleteSelectedEdge()
+    {
+        if (_renderState.SelectedEdgeId is null) return;
+        _edges.RemoveAll(e => e.Id == _renderState.SelectedEdgeId);
+        _renderState.SelectedEdgeId = null;
+        SyncMapAndValidate();
+    }
+
+    private void DeleteSelectedNode()
+    {
+        if (_renderState.SelectedNodeId is null) return;
+        var id = _renderState.SelectedNodeId.Value;
+        _nodes.RemoveAll(n => n.Id == id);
+        _edges.RemoveAll(e => e.FromNodeId == id || e.ToNodeId == id);
+        _renderState.SelectedNodeId = null;
+        SyncMapAndValidate();
+    }
+
+    private void SyncMapAndValidate()
+    {
+        _renderState.Map = new WarehouseMapDto(
+            _warehouseId, _whCode, _whName,
+            _widthMeters, _heightMeters, _gridSize,
+            _layoutVersion, _zones, _racks, _nodes, _edges);
+
+        _validation = GraphConnectivityValidator.Validate(_nodes, _edges, _racks);
+
+        // Tandai visual orphan node & rak tanpa AccessNode valid
+        var connectedNodeIds = _edges.SelectMany(e => new[] { e.FromNodeId, e.ToNodeId }).ToHashSet();
+        var validNodeSet = _nodes.Where(n => n.IsWalkable).Select(n => n.Id).ToHashSet();
+
+        _renderState.InvalidNodeIds = _nodes
+            .Where(n => n.IsWalkable && !connectedNodeIds.Contains(n.Id))
+            .Select(n => n.Id)
+            .ToHashSet();
+
+        _renderState.InvalidRackIds = _racks
+            .Where(r => r.AccessNodeId == Guid.Empty || !validNodeSet.Contains(r.AccessNodeId))
+            .Select(r => r.Id)
+            .ToHashSet();
+
+        _canvasRef?.Refresh();
+    }
+
+    private async Task PublishLayoutAsync()
+    {
+        if (!_validation.IsValid) return;
+
+        _publishing = true;
+        _publishMessage = null;
+
+        var req = new UpdateLayoutRequestDto(_layoutVersion, _zones, _racks, _nodes, _edges);
+        var (newVersion, err) = await Api.UpdateLayoutAsync(_warehouseId, req);
+        _publishing = false;
+
+        if (newVersion.HasValue)
+        {
+            _layoutVersion = newVersion.Value;
+            _publishMessage = $"Layout berhasil dipublikasikan (Versi {_layoutVersion}).";
+            SyncMapAndValidate();
+        }
+        else
+        {
+            _publishMessage = err;
+        }
+    }
+}

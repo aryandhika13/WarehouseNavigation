@@ -13,6 +13,7 @@ public class NavNode
     public string? Label { get; private set; }
     public string? QrCode { get; private set; }
     public bool IsWalkable { get; private set; } = true;
+    public void SetWalkable(bool isWalkable) => IsWalkable = isWalkable;
 
     public Warehouse? Warehouse { get; private set; }
 

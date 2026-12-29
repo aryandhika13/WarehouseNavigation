@@ -1,0 +1,51 @@
+﻿@page "/login"
+@using WarehouseNav.Web.Services
+@inject WarehouseApiClient Api
+@inject AuthStateService Auth
+@inject NavigationManager Nav
+
+<div class="login-card">
+    <h3>WarehouseNav Login</h3>
+    <p class="text-muted">Masuk menggunakan akun <code>admin</code>, <code>supervisor</code>, atau <code>operator</code> (password: <code>Pass123!</code>).</p>
+
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <div class="alert alert-danger">@_error</div>
+    }
+
+    <div class="mb-2">
+        <label>Username</label>
+        <input class="form-control" @bind="_username" />
+    </div>
+    <div class="mb-3">
+        <label>Password</label>
+        <input type="password" class="form-control" @bind="_password" />
+    </div>
+    <button class="btn btn-primary w-100" @onclick="DoLogin" disabled="@_busy">
+        @(_busy ? "Memproses..." : "Masuk")
+    </button>
+</div>
+
+@code {
+    private string _username = "admin";
+    private string _password = "Pass123!";
+    private string? _error;
+    private bool _busy;
+
+    private async Task DoLogin()
+    {
+        _busy = true;
+        _error = null;
+        var (data, err) = await Api.LoginAsync(_username, _password);
+        _busy = false;
+
+        if (data is null)
+        {
+            _error = err;
+            return;
+        }
+
+        await Auth.SetUserAsync(data);
+        Nav.NavigateTo("/navigate");
+    }
+}

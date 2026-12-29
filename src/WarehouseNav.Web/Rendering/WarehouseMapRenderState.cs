@@ -1,0 +1,43 @@
+﻿using WarehouseNav.Shared.DTOs;
+
+namespace WarehouseNav.Web.Rendering;
+
+public enum MapHitType
+{
+    None,
+    Rack,
+    Edge,
+    Node
+}
+
+public sealed record MapHitResult(
+    MapHitType Type,
+    Guid? RackId,
+    Guid? EdgeId,
+    Guid? NodeId,
+    double WorldX,
+    double WorldY);
+
+public sealed class WarehouseMapRenderState
+{
+    public WarehouseMapDto? Map { get; set; }
+    public RouteResponseDto? ActiveRoute { get; set; }
+    public bool IsIsometric { get; set; }
+    public bool ShowGrid { get; set; } = true;
+    public bool ShowNodesAndEdges { get; set; } = true;
+
+    public Guid? StartNodeId { get; set; }
+    public Guid? SelectedRackId { get; set; }
+    public Guid? SelectedEdgeId { get; set; }
+    public Guid? SelectedNodeId { get; set; }
+
+    // Highlight error dari GraphConnectivityValidator di Admin Editor
+    public HashSet<Guid> InvalidNodeIds { get; set; } = [];
+    public HashSet<Guid> InvalidRackIds { get; set; } = [];
+
+    // Fase animasi marching ants (diupdate via timer)
+    public float AnimationPhase { get; set; }
+
+    public Guid? CurrentUserId { get; set; }
+    public Dictionary<Guid, OperatorPositionDto> LiveOperators { get; } = [];
+}

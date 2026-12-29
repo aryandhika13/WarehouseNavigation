@@ -2,14 +2,17 @@ using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
+using StackExchange.Redis;
 using System.ComponentModel.DataAnnotations;
 using System.Text;
 using System.Text.Json.Serialization;
+using WarehouseNav.API.Hubs;
+using WarehouseNav.API.OpenApi;
 using WarehouseNav.Application;
+using WarehouseNav.Application.Common.Exceptions;
 using WarehouseNav.Application.Common.Interfaces;
 using WarehouseNav.Infrastructure;
 using WarehouseNav.Infrastructure.Persistence;
-
 using ValidationException = FluentValidation.ValidationException;
 var builder = WebApplication.CreateBuilder(args);
 
@@ -19,7 +22,10 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddControllers()
     .AddJsonOptions(opt => opt.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
+});
 
 // CORS
 var allowedOrigins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>() ?? [];
@@ -52,7 +58,36 @@ builder.Services
             ValidAudience = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
         };
+
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/warehouse"))
+                    context.Token = accessToken;
+
+                return Task.CompletedTask;
+            }
+        };
     });
+
+var signalRBuilder = builder.Services.AddSignalR()
+    .AddJsonProtocol(opt => opt.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
+var redisConn = builder.Configuration.GetConnectionString("Redis");
+var enableRedisBackplane = builder.Configuration.GetValue("Redis:EnableSignalRBackplane", false);
+if (enableRedisBackplane && !string.IsNullOrWhiteSpace(redisConn))
+{
+    signalRBuilder.AddStackExchangeRedis(redisConn, options =>
+    {
+        options.Configuration.ChannelPrefix = RedisChannel.Literal("WarehouseNav");
+        options.Configuration.AbortOnConnectFail = false;
+    });
+}
+
+builder.Services.AddScoped<IWarehouseRealtimeNotifier, SignalRWarehouseRealtimeNotifier>();
 
 builder.Services.AddAuthorization();
 
@@ -65,7 +100,7 @@ app.Use(async (context, next) =>
     {
         await next();
     }
-    catch (ValidationException ex)
+    catch (FluentValidation.ValidationException ex)
     {
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
         await context.Response.WriteAsJsonAsync(new
@@ -73,6 +108,26 @@ app.Use(async (context, next) =>
             message = "Validasi gagal.",
             errors = ex.Errors.Select(e => new { e.PropertyName, e.ErrorMessage })
         });
+    }
+    catch (GraphValidationException ex)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new { message = ex.Message, errors = ex.Errors });
+    }
+    catch (RouteNotFoundException ex)
+    {
+        context.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+        await context.Response.WriteAsJsonAsync(new { message = ex.Message });
+    }
+    catch (ConcurrencyConflictException ex)
+    {
+        context.Response.StatusCode = StatusCodes.Status409Conflict;
+        await context.Response.WriteAsJsonAsync(new { message = ex.Message });
+    }
+    catch (KeyNotFoundException ex)
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        await context.Response.WriteAsJsonAsync(new { message = ex.Message });
     }
 });
 
@@ -93,6 +148,9 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<WarehouseHub>("/hubs/warehouse");
 app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "WarehouseNav.API" }));
 
 app.Run();
+
+public partial class Program;

@@ -1,0 +1,545 @@
+﻿@page "/"
+@page "/navigate"
+@using WarehouseNav.Shared.DTOs
+@using WarehouseNav.Shared.Enums
+@using WarehouseNav.Web.Components
+@using WarehouseNav.Web.Rendering
+@using WarehouseNav.Web.Services
+@using WarehouseNav.Web.Positioning
+@implements IAsyncDisposable
+@inject WarehouseHubClient HubClient
+@inject QrCameraPositionProvider QrCameraProvider
+@inject KeyboardWedgeScannerProvider WedgeProvider
+@inject SimulatedWalkPositionProvider SimWalkProvider
+@inject WarehouseApiClient Api
+@inject AuthStateService Auth
+@inject IConfiguration Config
+@inject NavigationManager Nav
+
+@if (!Auth.IsAuthenticated)
+{
+    <div class="alert alert-info m-3">
+        Silakan <a href="/login">login terlebih dahulu</a> untuk membuka navigasi gudang.
+    </div>
+}
+else
+{
+    <div class="workspace-grid">
+        <aside class="side-panel">
+            <h5>Navigasi Operator</h5>
+
+            <div class="panel-section small">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span>SignalR: <strong>@_hubStatus</strong></span>
+                    <span class="text-info">Live: @_renderState.LiveOperators.Count</span>
+                </div>
+
+                <div class="d-flex gap-1 mt-2">
+                    <button class="btn btn-xs @(SimWalkProvider.IsRunning ? "btn-danger" : "btn-outline-info") flex-fill"
+                            disabled="@(_renderState.ActiveRoute is null)"
+                            @onclick="ToggleSimulatedWalkAsync">
+                        @(SimWalkProvider.IsRunning ? "Stop Simulasi" : "Simulasi Jalan")
+                    </button>
+                    <button class="btn btn-xs @(QrCameraProvider.IsRunning ? "btn-danger" : "btn-outline-warning") flex-fill"
+                            @onclick="ToggleQrCameraAsync">
+                        @(QrCameraProvider.IsRunning ? "Tutup Kamera" : "Scan QR")
+                    </button>
+                </div>
+
+                @if (QrCameraProvider.IsRunning)
+                {
+                    <div id="qr-reader-container" class="mt-2" style="width:100%;"></div>
+                }
+
+                <div class="input-group input-group-sm mt-2">
+                    <input class="form-control" placeholder="Test QR (cth: QR-WH01-A1-N)" @bind="_manualQrInput" />
+                    <button class="btn btn-outline-light" @onclick="SendManualQrAsync">Scan</button>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrEmpty(_toastMessage))
+            {
+                <div class="alert alert-danger py-1 px-2 small">@_toastMessage</div>
+            }
+
+            @if (Auth.IsInRole(UserRole.Supervisor) || Auth.IsInRole(UserRole.Admin))
+            {
+                <div class="panel-section small">
+                    <strong>Control Room — Operator Aktif (@_renderState.LiveOperators.Count)</strong>
+                    @foreach (var op in _renderState.LiveOperators.Values)
+                    {
+                        <div class="mt-1">
+                            • <strong>@op.FullName</strong> (@op.VehicleMode) — (@op.X.ToString("0.#"), @op.Y.ToString("0.#"))
+                        </div>
+                    }
+                </div>
+            }
+
+            <!-- Mode Kendaraan & Tampilan -->
+            <div class="panel-section">
+                <label class="form-label small">Kendaraan</label>
+                <select class="form-select form-select-sm" @bind="_vehicleMode">
+                    @foreach (var mode in Enum.GetValues<VehicleMode>())
+                    {
+                        <option value="@mode">@mode</option>
+                    }
+                </select>
+
+                <label class="form-label small mt-2">Titik Awal (Node)</label>
+                <select class="form-select form-select-sm" @bind="_startNodeId" @bind:after="SyncStartNode">
+                    @if (_renderState.Map is not null)
+                    {
+                        @foreach (var n in _renderState.Map.Nodes.Where(x => x.IsWalkable))
+                        {
+                            <option value="@n.Id">@(n.Label ?? n.NodeType.ToString()) (@n.PosX, @n.PosY)</option>
+                        }
+                    }
+                </select>
+
+                <div class="d-flex gap-2 mt-2">
+                    <button class="btn btn-sm @(!_renderState.IsIsometric ? "btn-primary" : "btn-outline-secondary") flex-fill"
+                            @onclick="() => SetViewMode(false)">
+                        2D Top-Down
+                    </button>
+                    <button class="btn btn-sm @(_renderState.IsIsometric ? "btn-primary" : "btn-outline-secondary") flex-fill"
+                            @onclick="() => SetViewMode(true)">
+                        2.5D Iso
+                    </button>
+                </div>
+            </div>
+
+            <!-- Search SKU -->
+            <div class="panel-section">
+                <label class="form-label small">Cari SKU / Lokasi</label>
+                <div class="input-group input-group-sm">
+                    <input class="form-control" placeholder="cth: SKU-10 / Baut / A01"
+                           @bind="_searchQuery" @bind:event="oninput" @onkeyup="HandleSearchKeyUp" />
+                    <button class="btn btn-primary" @onclick="SearchSkuAsync">Cari</button>
+                </div>
+
+                @if (_searchResults.Count > 0)
+                {
+                    <div class="result-list mt-2">
+                        @foreach (var item in _searchResults)
+                        {
+                            <div class="result-item">
+                                <div>
+                                    <strong>@item.SkuCode</strong> — @item.SkuName
+                                    <div class="small text-muted">@item.LocationCode (Stok: @item.Quantity @item.Unit)</div>
+                                </div>
+                                <div class="d-flex gap-1">
+                                    <button class="btn btn-xs btn-outline-primary" @onclick="() => AddToPicklist(item)">+List</button>
+                                    <button class="btn btn-xs btn-success" @onclick="() => NavigateSingleAsync(item)">Go</button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            <!-- Multi-Stop Picklist -->
+            <div class="panel-section">
+                <div class="d-flex justify-content-between align-items-center">
+                    <strong class="small">Picklist (@_picklist.Count)</strong>
+                    @if (_picklist.Count > 0)
+                    {
+                        <button class="btn btn-link btn-sm p-0 text-danger" @onclick="ClearPicklist">Reset</button>
+                    }
+                </div>
+
+                @foreach (var p in _picklist)
+                {
+                    <div class="picklist-chip">
+                        <span>@p.LocationCode — @p.SkuCode</span>
+                        <button class="btn-close-chip" @onclick="() => _picklist.Remove(p)">×</button>
+                    </div>
+                }
+
+                <button class="btn btn-success btn-sm w-100 mt-2"
+                        disabled="@(_picklist.Count == 0 || _loadingRoute)"
+                        @onclick="ComputePicklistRouteAsync">
+                    @(_loadingRoute ? "Menghitung..." : "Hitung Rute Optimal")
+                </button>
+            </div>
+
+            @if (!string.IsNullOrEmpty(_statusMessage))
+            {
+                <div class="alert alert-warning py-1 px-2 small">@_statusMessage</div>
+            }
+
+            <!-- Hasil Rute & Turn-by-Turn -->
+            @if (_renderState.ActiveRoute is not null)
+            {
+                var route = _renderState.ActiveRoute;
+                <div class="panel-section">
+                    <div class="route-summary">
+                        <span>Jarak: <strong>@route.TotalDistanceMeters m</strong></span>
+                        <span>Estimasi: <strong>@route.EstimatedSeconds dtk</strong></span>
+                    </div>
+                    <ol class="turn-list mt-2">
+                        @foreach (var step in route.Instructions)
+                        {
+                            <li>@step.Text</li>
+                        }
+                    </ol>
+                </div>
+            }
+
+            <!-- Info Hit-Test -->
+            @if (!string.IsNullOrEmpty(_hitInfo))
+            {
+                <div class="panel-section small">
+                    <strong>Objek Dipilih:</strong> @_hitInfo
+                    @if (_renderState.SelectedEdgeId.HasValue)
+                    {
+                        <button class="btn btn-outline-danger btn-sm w-100 mt-1" @onclick="ReportObstacleOnSelectedEdgeAsync">
+                            Laporkan Halangan di Lorong Ini
+                        </button>
+                    }
+                </div>
+            }
+        </aside>
+
+        <main class="canvas-pane">
+            <WarehouseMapCanvas @ref="_canvasRef"
+                                State="_renderState"
+                                OnCanvasClick="HandleCanvasClick" />
+        </main>
+    </div>
+}
+
+@code {
+    private WarehouseMapCanvas? _canvasRef;
+    private readonly WarehouseMapRenderState _renderState = new();
+
+    private Guid _warehouseId;
+    private Guid _startNodeId;
+    private VehicleMode _vehicleMode = VehicleMode.Forklift;
+    private string _searchQuery = string.Empty;
+    private List<InventorySearchResultDto> _searchResults = [];
+    private readonly List<InventorySearchResultDto> _picklist = [];
+    private string? _statusMessage;
+    private string? _hitInfo;
+    private bool _loadingRoute;
+    private string _hubStatus = "Connecting...";
+    private string? _toastMessage;
+    private string _manualQrInput = "QR-WH01-A1-N";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated) return;
+
+        _warehouseId = Auth.CurrentUser?.DefaultWarehouseId
+            ?? Guid.Parse(Config["DefaultWarehouseId"] ?? "10000000-0000-0000-0000-000000000001");
+
+        await LoadMapAsync();
+
+        _renderState.CurrentUserId = Auth.CurrentUser?.UserId;
+
+        HubClient.OnConnectionStateChanged += HandleHubStateChanged;
+        HubClient.OnOperatorMoved += HandleOperatorMoved;
+        HubClient.OnObstacleUpdated += HandleObstacleUpdated;
+
+        QrCameraProvider.OnPositionChanged += HandlePositionReadingAsync;
+        WedgeProvider.OnPositionChanged += HandlePositionReadingAsync;
+        SimWalkProvider.OnPositionChanged += HandlePositionReadingAsync;
+
+        try
+        {
+            var activeOps = await HubClient.ConnectAndJoinAsync(_warehouseId);
+            foreach (var op in activeOps)
+                _renderState.LiveOperators[op.UserId] = op;
+            _hubStatus = "Connected";
+            await WedgeProvider.StartAsync();
+        }
+        catch (Exception ex)
+        {
+            _hubStatus = $"Offline ({ex.Message})";
+        }
+    }
+
+    private async Task LoadMapAsync(bool force = false)
+    {
+        _renderState.Map = await Api.GetMapAsync(_warehouseId, force);
+        if (_renderState.Map is not null && _startNodeId == Guid.Empty)
+        {
+            var firstNode = _renderState.Map.Nodes.FirstOrDefault(n => n.IsWalkable);
+            if (firstNode is not null)
+            {
+                _startNodeId = firstNode.Id;
+                _renderState.StartNodeId = _startNodeId;
+            }
+        }
+        _canvasRef?.Refresh();
+    }
+
+    private void SyncStartNode()
+    {
+        _renderState.StartNodeId = _startNodeId;
+        _canvasRef?.Refresh();
+    }
+
+    private void SetViewMode(bool iso)
+    {
+        _renderState.IsIsometric = iso;
+        _canvasRef?.FitToScreen();
+    }
+
+    private async Task HandleSearchKeyUp(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await SearchSkuAsync();
+    }
+
+    private async Task SearchSkuAsync()
+    {
+        _statusMessage = null;
+        if (_searchQuery.Trim().Length < 2)
+        {
+            _statusMessage = "Ketik minimal 2 karakter untuk pencarian.";
+            return;
+        }
+
+        _searchResults = (await Api.SearchInventoryAsync(_warehouseId, _searchQuery.Trim())).ToList();
+        if (_searchResults.Count == 0)
+            _statusMessage = "SKU/lokasi tidak ditemukan.";
+    }
+
+    private void AddToPicklist(InventorySearchResultDto item)
+    {
+        if (_picklist.All(x => x.StorageBinId != item.StorageBinId))
+            _picklist.Add(item);
+    }
+
+    private void ClearPicklist()
+    {
+        _picklist.Clear();
+        _renderState.ActiveRoute = null;
+        _canvasRef?.Refresh();
+    }
+
+    private async Task NavigateSingleAsync(InventorySearchResultDto item)
+    {
+        _picklist.Clear();
+        _picklist.Add(item);
+        await ComputePicklistRouteAsync();
+    }
+
+    private async Task ComputePicklistRouteAsync()
+    {
+        if (_picklist.Count == 0 || _startNodeId == Guid.Empty) return;
+
+        _loadingRoute = true;
+        _statusMessage = null;
+
+        var req = new RouteRequestDto(
+            _warehouseId,
+            _startNodeId,
+            _picklist.Select(x => x.StorageBinId).ToList(),
+            _vehicleMode);
+
+        var (route, err) = await Api.ComputeRouteAsync(req);
+        _loadingRoute = false;
+
+        if (route is null)
+        {
+            _statusMessage = err;
+            _renderState.ActiveRoute = null;
+        }
+        else
+        {
+            _renderState.ActiveRoute = route;
+        }
+
+        _canvasRef?.Refresh();
+    }
+
+    private void HandleCanvasClick(MapHitResult hit)
+    {
+        _renderState.SelectedRackId = hit.RackId;
+        _renderState.SelectedEdgeId = hit.EdgeId;
+        _renderState.SelectedNodeId = hit.NodeId;
+
+        if (hit.Type == MapHitType.Rack && hit.RackId.HasValue)
+        {
+            var rack = _renderState.Map?.Racks.FirstOrDefault(r => r.Id == hit.RackId.Value);
+            _hitInfo = rack is not null ? $"Rak {rack.Code} ({rack.BayCount} Bay × {rack.LevelCount} Level)" : null;
+        }
+        else if (hit.Type == MapHitType.Edge && hit.EdgeId.HasValue)
+        {
+            var edge = _renderState.Map?.Edges.FirstOrDefault(e => e.Id == hit.EdgeId.Value);
+            _hitInfo = edge is not null
+                ? $"Lorong {edge.AisleName ?? "-"} ({edge.DistanceMeters:0.#}m, Max {edge.MaxWidthMeters:0.#}m{(edge.IsOneWay ? ", One-Way" : "")})"
+                : null;
+        }
+        else if (hit.Type == MapHitType.Node && hit.NodeId.HasValue)
+        {
+            var node = _renderState.Map?.Nodes.FirstOrDefault(n => n.Id == hit.NodeId.Value);
+            if (node is not null)
+            {
+                _startNodeId = node.Id;
+                _renderState.StartNodeId = node.Id;
+                _hitInfo = $"Titik awal diubah ke: {node.Label ?? node.NodeType.ToString()}";
+            }
+        }
+        else
+        {
+            _hitInfo = null;
+        }
+    }
+
+    private async Task ReportObstacleOnSelectedEdgeAsync()
+    {
+        if (!_renderState.SelectedEdgeId.HasValue) return;
+
+        var (_, err) = await Api.ReportObstacleAsync(new CreateObstacleDto(
+            _warehouseId, _renderState.SelectedEdgeId, null, "Dilaporkan operator via peta"));
+
+        if (err is not null)
+        {
+            _statusMessage = err;
+            return;
+        }
+
+        await LoadMapAsync(force: true);
+        if (_picklist.Count > 0)
+            await ComputePicklistRouteAsync();
+    }
+
+    private void HandleHubStateChanged(string state)
+    {
+        _hubStatus = state;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleOperatorMoved(OperatorPositionDto pos)
+    {
+        _renderState.LiveOperators[pos.UserId] = pos;
+
+        // Perbarui titik awal jika ini posisi operator sendiri
+        if (pos.UserId == Auth.CurrentUser?.UserId && pos.NearestNodeId.HasValue)
+        {
+            _startNodeId = pos.NearestNodeId.Value;
+            _renderState.StartNodeId = _startNodeId;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            _canvasRef?.Refresh();
+            StateHasChanged();
+        });
+    }
+
+    private void HandleObstacleUpdated(ObstacleEventDto evt)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            // 1. Perbarui status halangan langsung di peta
+            if (_renderState.Map is { } map)
+            {
+                var isBlocked = evt.Status == ObstacleStatus.Active;
+                var updatedEdges = evt.EdgeId.HasValue
+                    ? map.Edges.Select(e => e.Id == evt.EdgeId.Value ? e with { IsBlocked = isBlocked } : e).ToList()
+                    : map.Edges;
+                var updatedNodes = evt.NodeId.HasValue
+                    ? map.Nodes.Select(n => n.Id == evt.NodeId.Value ? n with { IsWalkable = !isBlocked } : n).ToList()
+                    : map.Nodes;
+
+                _renderState.Map = map with { Edges = updatedEdges, Nodes = updatedNodes };
+            }
+
+            // 2. Auto-rerouting jika edge yang terblokir termasuk rute aktif
+            if (evt.Status == ObstacleStatus.Active &&
+                evt.EdgeId.HasValue &&
+                _renderState.ActiveRoute is { } activeRoute &&
+                activeRoute.EdgeIds.Contains(evt.EdgeId.Value) &&
+                _picklist.Count > 0)
+            {
+                _toastMessage = "Lorong terhalang, menghitung ulang rute...";
+                StateHasChanged();
+
+                await ComputePicklistRouteAsync();
+                if (SimWalkProvider.IsRunning && _renderState.ActiveRoute is not null)
+                {
+                    await SimWalkProvider.StopAsync();
+                    SimWalkProvider.SetRouteWaypoints(_renderState.ActiveRoute.Waypoints);
+                    await SimWalkProvider.StartAsync();
+                }
+
+                _toastMessage = _renderState.ActiveRoute is not null
+                    ? "Rute baru ditemukan menghindari halangan."
+                    : "Lorong terhalang dan tidak ada rute alternatif.";
+            }
+
+            _canvasRef?.Refresh();
+            StateHasChanged();
+        });
+    }
+
+    private async Task HandlePositionReadingAsync(PositionReading reading)
+    {
+        try
+        {
+            var dto = new UpdatePositionDto(_warehouseId, reading.X, reading.Y, reading.QrCode, _vehicleMode);
+            await HubClient.SendPositionAsync(dto);
+        }
+        catch (Exception ex)
+        {
+            _toastMessage = $"Gagal kirim posisi ({reading.Source}): {ex.Message}";
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task ToggleSimulatedWalkAsync()
+    {
+        if (SimWalkProvider.IsRunning)
+        {
+            await SimWalkProvider.StopAsync();
+        }
+        else if (_renderState.ActiveRoute is not null)
+        {
+            SimWalkProvider.SetRouteWaypoints(_renderState.ActiveRoute.Waypoints);
+            await SimWalkProvider.StartAsync();
+        }
+    }
+
+    private async Task ToggleQrCameraAsync()
+    {
+        if (QrCameraProvider.IsRunning)
+        {
+            await QrCameraProvider.StopAsync();
+        }
+        else
+        {
+            try
+            {
+                await QrCameraProvider.StartAsync();
+            }
+            catch (Exception ex)
+            {
+                _toastMessage = $"Kamera QR tidak tersedia: {ex.Message}";
+            }
+        }
+    }
+
+    private async Task SendManualQrAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_manualQrInput)) return;
+        await HandlePositionReadingAsync(new PositionReading(null, null, _manualQrInput.Trim(), "Manual QR"));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        HubClient.OnConnectionStateChanged -= HandleHubStateChanged;
+        HubClient.OnOperatorMoved -= HandleOperatorMoved;
+        HubClient.OnObstacleUpdated -= HandleObstacleUpdated;
+
+        QrCameraProvider.OnPositionChanged -= HandlePositionReadingAsync;
+        WedgeProvider.OnPositionChanged -= HandlePositionReadingAsync;
+        SimWalkProvider.OnPositionChanged -= HandlePositionReadingAsync;
+
+        await SimWalkProvider.StopAsync();
+        await QrCameraProvider.StopAsync();
+        await WedgeProvider.StopAsync();
+    }
+}
