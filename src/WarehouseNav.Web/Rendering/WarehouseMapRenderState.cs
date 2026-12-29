@@ -16,7 +16,9 @@ public sealed record MapHitResult(
     Guid? EdgeId,
     Guid? NodeId,
     double WorldX,
-    double WorldY);
+    double WorldY,
+    int? Bay = null,
+    int? Level = null);
 
 public sealed class WarehouseMapRenderState
 {
@@ -29,6 +31,8 @@ public sealed class WarehouseMapRenderState
 
     public Guid? StartNodeId { get; set; }
     public Guid? SelectedRackId { get; set; }
+    public int? SelectedBay { get; set; }
+    public int? SelectedLevel { get; set; }
     public Guid? SelectedEdgeId { get; set; }
     public Guid? SelectedNodeId { get; set; }
 

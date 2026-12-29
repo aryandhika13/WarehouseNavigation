@@ -12,6 +12,10 @@ public sealed record ZoneDto(
     double WidthMeters,
     double HeightMeters);
 
+public sealed record OccupiedSlotDto(
+    int BayNumber,
+    int LevelNumber);
+
 public sealed record RackDto(
     Guid Id,
     Guid ZoneId,
@@ -23,7 +27,8 @@ public sealed record RackDto(
     double HeightMeters,
     double RotationDeg,
     int BayCount,
-    int LevelCount);
+    int LevelCount,
+    IReadOnlyList<OccupiedSlotDto>? OccupiedSlots = null);
 
 public sealed record NavNodeDto(
     Guid Id,

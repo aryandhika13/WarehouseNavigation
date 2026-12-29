@@ -25,11 +25,37 @@ public sealed class GetWarehouseMapQueryHandler(IWarehouseNavDbContext db)
             .Select(z => new ZoneDto(z.Id, z.Code, z.Name, z.ColorHex, z.PosX, z.PosY, z.WidthMeters, z.HeightMeters))
             .ToListAsync(ct);
 
-        var racks = await db.Racks
+        var occupiedRows = await db.BinInventories
+            .AsNoTracking()
+            .Where(bi => bi.Quantity > 0 &&
+                         bi.StorageBin != null &&
+                         bi.StorageBin.IsActive &&
+                         bi.StorageBin.Rack != null &&
+                         bi.StorageBin.Rack.WarehouseId == wh.Id)
+            .Select(bi => new { bi.StorageBin!.RackId, bi.StorageBin.BayNumber, bi.StorageBin.LevelNumber })
+            .Distinct()
+            .ToListAsync(ct);
+
+        var occupiedByRack = occupiedRows
+            .GroupBy(x => x.RackId)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<OccupiedSlotDto>)g
+                    .Select(x => new OccupiedSlotDto(x.BayNumber, x.LevelNumber))
+                    .ToList());
+
+        var rawRacks = await db.Racks
             .AsNoTracking()
             .Where(r => r.WarehouseId == wh.Id)
-            .Select(r => new RackDto(r.Id, r.ZoneId, r.AccessNodeId, r.Code, r.PosX, r.PosY, r.WidthMeters, r.HeightMeters, r.RotationDeg, r.BayCount, r.LevelCount))
             .ToListAsync(ct);
+
+        var racks = rawRacks
+            .Select(r => new RackDto(
+                r.Id, r.ZoneId, r.AccessNodeId, r.Code,
+                r.PosX, r.PosY, r.WidthMeters, r.HeightMeters, r.RotationDeg,
+                r.BayCount, r.LevelCount,
+                occupiedByRack.TryGetValue(r.Id, out var slots) ? slots : []))
+            .ToList();
 
         var nodes = await db.NavNodes
             .AsNoTracking()

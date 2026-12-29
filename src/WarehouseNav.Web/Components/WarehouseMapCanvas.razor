@@ -121,12 +121,6 @@
                       stroke-opacity="@(edge.IsBlocked || isSelected ? "0.95" : "0.5")"
                       stroke-dasharray="@(edge.IsBlocked ? "6 6" : null)" />
 
-                @if (edge.IsOneWay && !edge.IsBlocked)
-                {
-                    <polygon points="@WarehouseMapRenderer.ArrowPoints(p1, p2, midX, midY, 6f)"
-                             fill="@strokeColor" fill-opacity="0.85" />
-                }
-
                 @if (edge.IsBlocked)
                 {
                     <circle cx="@F(midX)" cy="@F(midY)" r="8" fill="#dc2626" stroke="#fecaca" stroke-width="1.5" />
@@ -214,6 +208,7 @@
                 var bayCount = Math.Max(1, rack.BayCount);
                 var levelCount = Math.Max(1, rack.LevelCount);
                 var bayStepY = rack.HeightMeters / bayCount;
+                var hasOccupancyData = rack.OccupiedSlots is not null;
 
                 if (!iso)
                 {
@@ -244,20 +239,38 @@
                             var padX = Math.Min(3.5f, w * 0.14f);
                             var padY = Math.Min(3f, bh * 0.15f);
                             var isBayTarget = stopHighlights?.Any(s => s.Bay == bayIdx) == true;
-                            var crateFill = isBayTarget ? "#22d3ee" : isInvalid ? "#b91c1c" : AdjustHex(baseColor, isHovered ? 0.08 : -0.08);
+                            var isBayOccupied = !hasOccupancyData
+                                || rack.OccupiedSlots!.Any(s => s.BayNumber == bayIdx)
+                                || isBayTarget;
+                            var isBayPulledOut = isBayOccupied && isSelected && (State.SelectedBay ?? 1) == bayIdx;
+                            var crateFill = isBayPulledOut ? "#38bdf8" : isBayTarget ? "#22d3ee" : isInvalid ? "#b91c1c" : AdjustHex(baseColor, isHovered ? 0.08 : -0.08);
+                            var pull2dX = Math.Clamp(_camera.Zoom * 0.75f, 10f, 26f);
 
                             <g @onpointerenter="() => SetHoveredRack(currentRack.Id, bayIdx, null)">
-                                <!-- Wooden pallet slat base -->
-                                <rect x="@F(tl.X + padX * 0.6)" y="@F(bTop + padY * 0.6)"
-                                      width="@F(Math.Max(1f, w - padX * 1.2))" height="@F(Math.Max(1f, bh - padY * 1.2))"
-                                      rx="2" fill="#78350f" fill-opacity="0.7" />
-                                <!-- Cargo crate -->
-                                <rect x="@F(tl.X + padX)" y="@F(bTop + padY)"
-                                      width="@F(Math.Max(1f, w - padX * 2))" height="@F(Math.Max(1f, bh - padY * 2))"
-                                      rx="2" fill="@crateFill" stroke="rgba(11,14,20,0.65)" stroke-width="0.9" />
-                                <!-- Tape / crate seam -->
-                                <line x1="@F(tl.X + padX + 2)" y1="@F(bTop + bh * 0.5)" x2="@F(br.X - padX - 2)" y2="@F(bTop + bh * 0.5)"
-                                      stroke="rgba(255,255,255,0.22)" stroke-width="0.9" />
+                                <!-- Empty bay floor hit-area -->
+                                <rect x="@F(tl.X + 1)" y="@F(bTop + 1)"
+                                      width="@F(Math.Max(1f, w - 2))" height="@F(Math.Max(1f, bh - 2))"
+                                      fill="transparent" />
+
+                                @if (isBayOccupied)
+                                {
+                                    <g class="rack-slot-drawer @(isBayPulledOut ? "is-pulled-out" : null)"
+                                       style="@(isBayPulledOut ? $"transform: translate({F(pull2dX)}px, 0px);" : null)">
+                                        <!-- Wooden pallet slat base -->
+                                        <rect x="@F(tl.X + padX * 0.6)" y="@F(bTop + padY * 0.6)"
+                                              width="@F(Math.Max(1f, w - padX * 1.2))" height="@F(Math.Max(1f, bh - padY * 1.2))"
+                                              rx="2" fill="#78350f" fill-opacity="0.85" />
+                                        <!-- Cargo crate -->
+                                        <rect x="@F(tl.X + padX)" y="@F(bTop + padY)"
+                                              width="@F(Math.Max(1f, w - padX * 2))" height="@F(Math.Max(1f, bh - padY * 2))"
+                                              rx="2" fill="@crateFill"
+                                              stroke="@(isBayPulledOut ? "#e0f2fe" : "rgba(11,14,20,0.65)")"
+                                              stroke-width="@(isBayPulledOut ? "1.6" : "0.9")" />
+                                        <!-- Tape / crate seam -->
+                                        <line x1="@F(tl.X + padX + 2)" y1="@F(bTop + bh * 0.5)" x2="@F(br.X - padX - 2)" y2="@F(bTop + bh * 0.5)"
+                                              stroke="rgba(255,255,255,0.28)" stroke-width="0.9" />
+                                    </g>
+                                }
                             </g>
 
                             @if (b < bayCount)
@@ -353,7 +366,20 @@
                                 var by1 = ry0 + (bay * bayStepY);
 
                                 var isSlotTarget = stopHighlights?.Any(h => h.Bay == bayIdx && h.Level == levelIdx) == true;
+                                var isSlotOccupied = !hasOccupancyData
+                                    || rack.OccupiedSlots!.Any(s => s.BayNumber == bayIdx && s.LevelNumber == levelIdx)
+                                    || isSlotTarget;
                                 var isSlotHovered = isHovered && _hoveredBay == bayIdx && _hoveredLevel == levelIdx;
+                                var isSlotPulledOut = isSlotOccupied
+                                    && isSelected
+                                    && (State.SelectedBay ?? 1) == bayIdx
+                                    && (State.SelectedLevel ?? 1) == levelIdx;
+
+                                // Screen-space pull-out offset along rack front (+X aisle direction)
+                                var pullOrigin = _camera.WorldToScreen(rx1, by0, true, shelfZ);
+                                var pullTarget = _camera.WorldToScreen(rx1 + 0.85, by0, true, shelfZ);
+                                var pullDx = pullTarget.X - pullOrigin.X;
+                                var pullDy = pullTarget.Y - pullOrigin.Y;
 
                                 <!-- Shelf Deck / Wire Mesh Platform -->
                                 var d00 = _camera.WorldToScreen(rx0 + 0.04, by0 + 0.04, true, shelfZ);
@@ -389,7 +415,11 @@
                                 var cb01 = _camera.WorldToScreen(cx0 + 0.04, cy1 - 0.04, true, palletTopZ);
 
                                 string topCol, leftCol, rightCol;
-                                if (isSlotTarget)
+                                if (isSlotPulledOut)
+                                {
+                                    topCol = "#7dd3fc"; leftCol = "#38bdf8"; rightCol = "#0284c7";
+                                }
+                                else if (isSlotTarget)
                                 {
                                     topCol = "#67e8f9"; leftCol = "#22d3ee"; rightCol = "#0891b2";
                                 }
@@ -411,32 +441,40 @@
                                     rightCol = AdjustHex(zoneRight, lift);
                                 }
 
-                                var crateStroke = isSlotTarget ? "#ecfeff" : isSlotHovered ? "#ffffff" : "rgba(11,14,20,0.55)";
-                                var crateStrokeW = isSlotTarget || isSlotHovered ? "1.3" : "0.75";
+                                var crateStroke = isSlotPulledOut ? "#f0f9ff" : isSlotTarget ? "#ecfeff" : isSlotHovered ? "#ffffff" : "rgba(11,14,20,0.55)";
+                                var crateStrokeW = isSlotPulledOut ? "1.6" : isSlotTarget || isSlotHovered ? "1.3" : "0.75";
 
                                 <g @onpointerenter="() => SetHoveredRack(currentRack.Id, bayIdx, levelIdx)">
-                                    <!-- Shelf Deck -->
+                                    <!-- Shelf Deck (stays inside bay, visible even when slot is empty) -->
                                     <polygon points="@WarehouseMapRenderer.PointsAttr(d00, d10, d11, d01)"
-                                             fill="@(isSlotTarget ? "rgba(34,211,238,0.28)" : "rgba(30,41,59,0.72)")"
-                                             stroke="@(isSlotTarget ? "#67e8f9" : "rgba(71,85,105,0.6)")" stroke-width="0.7" />
+                                             fill="@(isSlotPulledOut ? "rgba(56,189,248,0.22)" : isSlotTarget ? "rgba(34,211,238,0.28)" : isSlotHovered ? "rgba(56,189,248,0.14)" : isSlotOccupied ? "rgba(30,41,59,0.72)" : "rgba(30,41,59,0.28)")"
+                                             stroke="@(isSlotPulledOut ? "#38bdf8" : isSlotTarget ? "#67e8f9" : isSlotHovered ? "#7dd3fc" : "rgba(71,85,105,0.45)")"
+                                             stroke-width="@(isSlotPulledOut || isSlotHovered ? "1.1" : "0.65")" />
 
-                                    <!-- Wooden Pallet Base -->
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(pt01, pt11, pb11, pb01)" fill="#92400e" />
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(pt10, pt11, pb11, pb10)" fill="#78350f" />
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(pt00, pt10, pt11, pt01)" fill="#b45309" />
+                                    @if (isSlotOccupied)
+                                    {
+                                        <!-- Pull-out Drawer Group: Wooden Pallet + Cargo Crate rendered ONLY on occupied slots -->
+                                        <g class="rack-slot-drawer @(isSlotPulledOut ? "is-pulled-out" : null)"
+                                           style="@(isSlotPulledOut ? $"transform: translate({F(pullDx)}px, {F(pullDy)}px);" : null)">
+                                            <!-- Wooden Pallet Base -->
+                                            <polygon points="@WarehouseMapRenderer.PointsAttr(pt01, pt11, pb11, pb01)" fill="#92400e" />
+                                            <polygon points="@WarehouseMapRenderer.PointsAttr(pt10, pt11, pb11, pb10)" fill="#78350f" />
+                                            <polygon points="@WarehouseMapRenderer.PointsAttr(pt00, pt10, pt11, pt01)" fill="#b45309" />
 
-                                    <!-- Cargo Crate / Box on Pallet -->
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(ct01, ct11, cb11, cb01)" fill="@leftCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(ct10, ct11, cb11, cb10)" fill="@rightCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(ct00, ct10, ct11, ct01)" fill="@topCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
+                                            <!-- Cargo Crate / Box on Pallet -->
+                                            <polygon points="@WarehouseMapRenderer.PointsAttr(ct01, ct11, cb11, cb01)" fill="@leftCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
+                                            <polygon points="@WarehouseMapRenderer.PointsAttr(ct10, ct11, cb11, cb10)" fill="@rightCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
+                                            <polygon points="@WarehouseMapRenderer.PointsAttr(ct00, ct10, ct11, ct01)" fill="@topCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
 
-                                    <!-- Packing tape accent across top of crate -->
-                                    @{
-                                        var tapeA = _camera.WorldToScreen((cx0 + cx1) * 0.5, cy0 + 0.06, true, crateTopZ);
-                                        var tapeB = _camera.WorldToScreen((cx0 + cx1) * 0.5, cy1 - 0.06, true, crateTopZ);
+                                            <!-- Packing tape accent across top of crate -->
+                                            @{
+                                                var tapeA = _camera.WorldToScreen((cx0 + cx1) * 0.5, cy0 + 0.06, true, crateTopZ);
+                                                var tapeB = _camera.WorldToScreen((cx0 + cx1) * 0.5, cy1 - 0.06, true, crateTopZ);
+                                            }
+                                            <line x1="@F(tapeA.X)" y1="@F(tapeA.Y)" x2="@F(tapeB.X)" y2="@F(tapeB.Y)"
+                                                  stroke="rgba(255,255,255,0.32)" stroke-width="1.1" />
+                                        </g>
                                     }
-                                    <line x1="@F(tapeA.X)" y1="@F(tapeA.Y)" x2="@F(tapeB.X)" y2="@F(tapeB.Y)"
-                                          stroke="rgba(255,255,255,0.28)" stroke-width="1.1" />
                                 </g>
                             }
 
@@ -502,12 +540,56 @@
                         var tag = string.Join(", ", stopHighlights!.Select(h => h.Code));
                         targetCallouts.Add((new Point2F(topCenter.X, topCenter.Y - 6), tag));
                     }
+                    else if (isSelected)
+                    {
+                        var selBay = State.SelectedBay ?? 1;
+                        var selLevel = State.SelectedLevel ?? 1;
+                        targetCallouts.Add((new Point2F(topCenter.X, topCenter.Y - 6), $"{rack.Code}-B{selBay:D2}-L{selLevel}"));
+                    }
 
                     @if (isHovered)
                     {
                         hoveredTooltip = (new Point2F(topCenter.X, topCenter.Y - 8), currentRack, zone, _hoveredBay, _hoveredLevel);
                     }
                 }
+            }
+
+            <!-- 7.5. Ikon Panah Satu Arah (Selalu Tampil di Atas Rak agar Tidak Tertutup) -->
+            @foreach (var edge in map.Edges)
+            {
+                if (!edge.IsOneWay || edge.IsBlocked)
+                    continue;
+
+                if (!nodeMap.TryGetValue(edge.FromNodeId, out var from) ||
+                    !nodeMap.TryGetValue(edge.ToNodeId, out var to))
+                    continue;
+
+                var p1 = _camera.WorldToScreen(from.PosX, from.PosY, iso, elevationMeters: 0.25);
+                var p2 = _camera.WorldToScreen(to.PosX, to.PosY, iso, elevationMeters: 0.25);
+                var midX = (p1.X + p2.X) * 0.5f;
+                var midY = (p1.Y + p2.Y) * 0.5f;
+
+                var dx = p2.X - p1.X;
+                var dy = p2.Y - p1.Y;
+                var len = MathF.Sqrt((dx * dx) + (dy * dy));
+                if (len < 1f) continue;
+
+                var ux = dx / len;
+                var uy = dy / len;
+                var tailX = midX - (ux * 4.5f);
+                var tailY = midY - (uy * 4.5f);
+                var tipX = midX + (ux * 5.0f);
+                var tipY = midY + (uy * 5.0f);
+
+                <g filter="url(#badge-shadow)" style="pointer-events: none;">
+                    <circle cx="@F(midX)" cy="@F(midY)" r="9.5"
+                            fill="#111827" fill-opacity="0.92"
+                            stroke="#f59e0b" stroke-width="1.3" />
+                    <line x1="@F(tailX)" y1="@F(tailY)" x2="@F(tipX - ux * 2.5f)" y2="@F(tipY - uy * 2.5f)"
+                          stroke="#fbbf24" stroke-width="2" stroke-linecap="round" />
+                    <polygon points="@WarehouseMapRenderer.ArrowPoints(p1, p2, tipX, tipY, 5.5f)"
+                             fill="#fbbf24" />
+                </g>
             }
 
             <!-- 8. Operator / Start Marker (Glowing Avatar Pin) -->
@@ -787,8 +869,25 @@
 
         if (!_hasDragged)
         {
-            var hit = _renderer.HitTest((float)e.OffsetX, (float)e.OffsetY, _camera, State);
-            await OnCanvasClick.InvokeAsync(hit);
+            if (_hoveredRackId.HasValue)
+            {
+                var (wx, wy) = _camera.ScreenToWorld((float)e.OffsetX, (float)e.OffsetY, State.IsIsometric);
+                var hit = new MapHitResult(
+                    MapHitType.Rack,
+                    _hoveredRackId.Value,
+                    null,
+                    null,
+                    wx,
+                    wy,
+                    _hoveredBay,
+                    _hoveredLevel);
+                await OnCanvasClick.InvokeAsync(hit);
+            }
+            else
+            {
+                var hit = _renderer.HitTest((float)e.OffsetX, (float)e.OffsetY, _camera, State);
+                await OnCanvasClick.InvokeAsync(hit);
+            }
         }
     }
 

@@ -834,6 +834,145 @@ a, .btn-link {
     cursor: pointer;
 }
 
+.rack-slot-drawer {
+    transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), filter 0.25s ease;
+    transform-box: view-box;
+}
+
+    .rack-slot-drawer.is-pulled-out {
+        filter: drop-shadow(0 6px 10px rgba(56, 189, 248, 0.45));
+    }
+
+/* Floating Selected Location Card (appears on rack click) */
+.map-location-card {
+    position: absolute;
+    left: 16px;
+    top: 60px;
+    z-index: 12;
+    width: 310px;
+    padding: 12px 13px;
+    border-radius: 12px;
+    background: rgba(18, 23, 34, 0.94);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+    animation: loc-card-pop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes loc-card-pop {
+    from {
+        opacity: 0;
+        transform: translateY(-6px) scale(0.98);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.loc-card-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.loc-card-title-group {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.loc-zone-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.loc-card-code {
+    font-size: 0.92rem;
+    font-weight: 800;
+    color: #7dd3fc;
+    letter-spacing: 0.01em;
+}
+
+.loc-card-zone {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+
+.loc-card-coords {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: rgba(11, 14, 20, 0.65);
+    font-size: 0.72rem;
+    color: #cbd5e1;
+}
+
+.loc-card-loading,
+.loc-card-empty {
+    margin-top: 8px;
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+
+.loc-sku-list {
+    margin-top: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.loc-sku-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: 8px;
+    background: var(--bg-card-elevated);
+    border: 1px solid var(--border-subtle);
+}
+
+.loc-sku-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.loc-sku-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+    color: #f8fafc;
+}
+
+.loc-sku-bin {
+    color: #60a5fa;
+    font-weight: 700;
+    font-size: 0.7rem;
+}
+
+.loc-sku-name {
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.loc-sku-actions {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
 .map-floating-pill {
     display: inline-flex;
     align-items: center;

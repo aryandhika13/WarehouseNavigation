@@ -22,7 +22,8 @@ public sealed class WarehousesController(ISender sender) : ControllerBase
         if (map is null)
             return NotFound(new { message = $"Warehouse '{id}' tidak ditemukan." });
 
-        var etag = $"\"wh-{map.Id:N}-v{map.LayoutVersion}\"";
+        var occupiedCount = map.Racks.Sum(r => r.OccupiedSlots?.Count ?? 0);
+        var etag = $"\"wh-{map.Id:N}-v{map.LayoutVersion}-occ{occupiedCount}\"";
         if (Request.Headers.TryGetValue(HeaderNames.IfNoneMatch, out var incoming) &&
             string.Equals(incoming.ToString(), etag, StringComparison.Ordinal))
         {

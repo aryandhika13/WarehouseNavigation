@@ -10,10 +10,33 @@ public static class DevelopmentDataSeeder
 {
     public static readonly Guid DefaultWarehouseId = Guid.Parse("10000000-0000-0000-0000-000000000001");
 
+    private static readonly (string Code, string Name, string Category, string Unit, double Weight, string Location, int Qty)[] DefaultSkuDefs =
+    [
+        ("SKU-1001", "Baut Baja M10 Box 100",       "Hardware",    "BOX", 4.5,  "A01-B01-L1", 120),
+        ("SKU-1002", "Mur Hex M10 Box 100",         "Hardware",    "BOX", 3.2,  "A01-B02-L1", 95),
+        ("SKU-1003", "Bearing SKF 6205",            "Sparepart",   "PCS", 0.4,  "A01-B03-L2", 210),
+        ("SKU-1004", "V-Belt A42 Industrial",       "Sparepart",   "PCS", 0.6,  "A02-B01-L1", 80),
+        ("SKU-1005", "Oli Hidrolik ISO VG 46 20L",  "Lubricant",   "PAIL",18.5, "A02-B02-L1", 40),
+        ("SKU-1006", "Filter Oli Forklift Toyota",  "Sparepart",   "PCS", 0.8,  "A02-B03-L3", 65),
+        ("SKU-1007", "Sarung Tangan Safety Nitril", "PPE",         "BOX", 1.2,  "A03-B01-L1", 150),
+        ("SKU-1008", "Helm Proyek SNI Kuning",      "PPE",         "PCS", 0.5,  "A03-B02-L2", 90),
+        ("SKU-1009", "Rompi Reflektif High-Vis",    "PPE",         "PCS", 0.3,  "A03-B03-L2", 110),
+        ("SKU-1010", "Lakban Bening 48mm Karton",   "Packaging",   "CTN", 9.0,  "A04-B01-L1", 75),
+        ("SKU-1011", "Stretch Film 50cm x 300m",    "Packaging",   "ROLL",3.8,  "A04-B02-L2", 130),
+        ("SKU-1012", "Kardus Packing 40x30x30",     "Packaging",   "BDL", 12.0, "A04-B03-L3", 60),
+        ("SKU-2001", "Pallet Plastik 120x100 Heavy","Bulk",        "PCS", 16.0, "B01-B01-L1", 35),
+        ("SKU-2002", "Motor Listrik 3-Phase 5HP",   "Machinery",   "UNIT",38.0, "B02-B02-L1", 12),
+        ("SKU-2003", "Kabel NYY 4x16mm Roll 100m",  "Electrical",  "ROLL",62.0, "B03-B01-L2", 18),
+        ("SKU-2004", "Panel MCB Distribution 12G",  "Electrical",  "UNIT",14.5, "B04-B03-L3", 25)
+    ];
+
     public static async Task SeedAsync(WarehouseNavDbContext db, IPasswordHasher passwordHasher, CancellationToken ct = default)
     {
         if (await db.Warehouses.AnyAsync(ct))
+        {
+            await EnsureMissingBinsAndInventoriesAsync(db, ct);
             return;
+        }
 
         // 1. Warehouse (40m x 24m, grid 1m)
         var wh = new Warehouse(DefaultWarehouseId, "WH-JKT-01", "Gudang Utama Jakarta", 40, 24, 1.0);
@@ -126,28 +149,8 @@ public static class DevelopmentDataSeeder
         }
 
         // 6. 16 SKU Contoh + Penempatan di BinInventory
-        var skuDefs = new (string Code, string Name, string Category, string Unit, double Weight, string Location, int Qty)[]
-        {
-            ("SKU-1001", "Baut Baja M10 Box 100",       "Hardware",    "BOX", 4.5,  "A01-B01-L1", 120),
-            ("SKU-1002", "Mur Hex M10 Box 100",         "Hardware",    "BOX", 3.2,  "A01-B02-L1", 95),
-            ("SKU-1003", "Bearing SKF 6205",            "Sparepart",   "PCS", 0.4,  "A01-B03-L2", 210),
-            ("SKU-1004", "V-Belt A42 Industrial",       "Sparepart",   "PCS", 0.6,  "A02-B01-L1", 80),
-            ("SKU-1005", "Oli Hidrolik ISO VG 46 20L",  "Lubricant",   "PAIL",18.5, "A02-B02-L1", 40),
-            ("SKU-1006", "Filter Oli Forklift Toyota",  "Sparepart",   "PCS", 0.8,  "A02-B03-L3", 65),
-            ("SKU-1007", "Sarung Tangan Safety Nitril", "PPE",         "BOX", 1.2,  "A03-B01-L1", 150),
-            ("SKU-1008", "Helm Proyek SNI Kuning",      "PPE",         "PCS", 0.5,  "A03-B02-L2", 90),
-            ("SKU-1009", "Rompi Reflektif High-Vis",    "PPE",         "PCS", 0.3,  "A03-B03-L2", 110),
-            ("SKU-1010", "Lakban Bening 48mm Karton",   "Packaging",   "CTN", 9.0,  "A04-B01-L1", 75),
-            ("SKU-1011", "Stretch Film 50cm x 300m",    "Packaging",   "ROLL",3.8,  "A04-B02-L2", 130),
-            ("SKU-1012", "Kardus Packing 40x30x30",     "Packaging",   "BDL", 12.0, "A04-B03-L3", 60),
-            ("SKU-2001", "Pallet Plastik 120x100 Heavy","Bulk",        "PCS", 16.0, "B01-B01-L1", 35),
-            ("SKU-2002", "Motor Listrik 3-Phase 5HP",   "Machinery",   "UNIT",38.0, "B02-B02-L1", 12),
-            ("SKU-2003", "Kabel NYY 4x16mm Roll 100m",  "Electrical",  "ROLL",62.0, "B03-B01-L2", 18),
-            ("SKU-2004", "Panel MCB Distribution 12G",  "Electrical",  "UNIT",14.5, "B04-B03-L3", 25)
-        };
-
         var binLookup = allBins.ToDictionary(b => b.LocationCode, StringComparer.OrdinalIgnoreCase);
-        foreach (var s in skuDefs)
+        foreach (var s in DefaultSkuDefs)
         {
             var sku = new SkuItem(Guid.NewGuid(), s.Code, s.Name, s.Category, s.Unit, s.Weight);
             db.SkuItems.Add(sku);
@@ -165,4 +168,78 @@ public static class DevelopmentDataSeeder
 
         await db.SaveChangesAsync(ct);
     }
-}
+
+    private static async Task EnsureMissingBinsAndInventoriesAsync(WarehouseNavDbContext db, CancellationToken ct)
+    {
+        var racks = await db.Racks
+            .Where(r => r.WarehouseId == DefaultWarehouseId)
+            .ToListAsync(ct);
+
+        if (racks.Count == 0)
+            return;
+
+        var rackIds = racks.Select(r => r.Id).ToHashSet();
+        var existingBins = await db.StorageBins
+            .Where(b => rackIds.Contains(b.RackId))
+            .ToListAsync(ct);
+
+        var existingCodes = existingBins
+            .Select(b => b.LocationCode)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var changed = false;
+
+        foreach (var rack in racks)
+        {
+            var bayCount = Math.Max(1, rack.BayCount);
+            var levelCount = Math.Max(1, rack.LevelCount);
+
+            for (var bay = 1; bay <= bayCount; bay++)
+            {
+                for (var level = 1; level <= levelCount; level++)
+                {
+                    var locCode = LocationCode.Create(rack.Code, bay, level);
+                    if (!existingCodes.Add(locCode.Value))
+                        continue;
+
+                    var bin = new StorageBin(Guid.NewGuid(), rack.Id, locCode);
+                    db.StorageBins.Add(bin);
+                    existingBins.Add(bin);
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed)
+            await db.SaveChangesAsync(ct);
+
+        if (await db.BinInventories.AnyAsync(ct))
+            return;
+
+        var skuByCode = await db.SkuItems
+            .ToDictionaryAsync(s => s.SkuCode, StringComparer.OrdinalIgnoreCase, ct);
+        var binLookup = existingBins
+            .GroupBy(b => b.LocationCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var invAdded = false;
+        foreach (var s in DefaultSkuDefs)
+        {
+            if (!skuByCode.TryGetValue(s.Code, out var sku))
+            {
+                sku = new SkuItem(Guid.NewGuid(), s.Code, s.Name, s.Category, s.Unit, s.Weight);
+                db.SkuItems.Add(sku);
+                skuByCode[s.Code] = sku;
+            }
+
+            if (binLookup.TryGetValue(s.Location, out var bin))
+            {
+                db.BinInventories.Add(new BinInventory(Guid.NewGuid(), bin.Id, sku.Id, s.Qty));
+                invAdded = true;
+            }
+        }
+
+        if (invAdded)
+            await db.SaveChangesAsync(ct);
+    }
+}
