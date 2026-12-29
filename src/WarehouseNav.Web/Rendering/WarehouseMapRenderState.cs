@@ -25,6 +25,7 @@ public sealed class WarehouseMapRenderState
     public bool IsIsometric { get; set; }
     public bool ShowGrid { get; set; } = true;
     public bool ShowNodesAndEdges { get; set; } = true;
+    public bool ShowZoneFloorLabels { get; set; } = true;
 
     public Guid? StartNodeId { get; set; }
     public Guid? SelectedRackId { get; set; }
