@@ -1,0 +1,62 @@
+services:
+  postgres:
+    image: postgis/postgis:18-3.7
+    container_name: warehousenav-db
+    environment:
+      POSTGRES_DB: warehousenav
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD di .env}
+    ports:
+      - "5432:5432"
+    volumes:
+      # PostgreSQL 18+ menggunakan path /var/lib/postgresql (bukan /var/lib/postgresql/data)
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d warehousenav"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:8-alpine
+    container_name: warehousenav-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+
+  api:
+    build:
+      context: .
+      dockerfile: src/WarehouseNav.API/Dockerfile
+    container_name: warehousenav-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=warehousenav;Username=${DB_USER:-postgres};Password=${DB_PASSWORD}
+      ConnectionStrings__Redis: redis:6379
+      Jwt__Key: ${JWT_KEY:?Set JWT_KEY di .env}
+      Jwt__Issuer: WarehouseNav.API
+      Jwt__Audience: WarehouseNav.Clients
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  web:
+    build:
+      context: .
+      dockerfile: src/WarehouseNav.Web/Dockerfile
+    container_name: warehousenav-web
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  redisdata:
+
