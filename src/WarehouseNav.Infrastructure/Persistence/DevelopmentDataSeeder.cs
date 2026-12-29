@@ -1,0 +1,168 @@
+﻿using Microsoft.EntityFrameworkCore;
+using WarehouseNav.Application.Common.Interfaces;
+using WarehouseNav.Domain.Entities;
+using WarehouseNav.Domain.ValueObjects;
+using WarehouseNav.Shared.Enums;
+
+namespace WarehouseNav.Infrastructure.Persistence;
+
+public static class DevelopmentDataSeeder
+{
+    public static readonly Guid DefaultWarehouseId = Guid.Parse("10000000-0000-0000-0000-000000000001");
+
+    public static async Task SeedAsync(WarehouseNavDbContext db, IPasswordHasher passwordHasher, CancellationToken ct = default)
+    {
+        if (await db.Warehouses.AnyAsync(ct))
+            return;
+
+        // 1. Warehouse (40m x 24m, grid 1m)
+        var wh = new Warehouse(DefaultWarehouseId, "WH-JKT-01", "Gudang Utama Jakarta", 40, 24, 1.0);
+        db.Warehouses.Add(wh);
+
+        // 2. 3 Zona: Inbound/Staging (Z-STG), Fast Moving (Z-A), Bulk/Heavy (Z-B)
+        var zoneStg = new Zone(Guid.NewGuid(), wh.Id, "STG", "Staging & Receiving", "#3b82f6", 0, 0, 8, 24);
+        var zoneA = new Zone(Guid.NewGuid(), wh.Id, "ZA", "Zona A - Fast Moving", "#10b981", 8, 0, 16, 24);
+        var zoneB = new Zone(Guid.NewGuid(), wh.Id, "ZB", "Zona B - Bulk & Heavy", "#f59e0b", 24, 0, 16, 24);
+        db.Zones.AddRange(zoneStg, zoneA, zoneB);
+
+        // 3. Grid NavNodes (3 kolom lorong: x=4, x=14, x=22, x=30, x=38; 4 baris: y=4, y=10, y=16, y=20)
+        var nodes = new Dictionary<string, NavNode>();
+        NavNode AddNode(string key, double x, double y, NodeType type, string label, string? qr = null)
+        {
+            var n = new NavNode(Guid.NewGuid(), wh.Id, new Coordinate2D(x, y), type, label, qr, true);
+            nodes[key] = n;
+            db.NavNodes.Add(n);
+            return n;
+        }
+
+        // Staging & QR Entry
+        AddNode("S1", 4, 4, NodeType.Staging, "Dock Inbound", "QR-WH01-STG-01");
+        AddNode("S2", 4, 12, NodeType.QrCheckpoint, "Checkpoint Main", "QR-WH01-MAIN-01");
+        AddNode("S3", 4, 20, NodeType.Staging, "Dock Outbound", "QR-WH01-STG-02");
+
+        // Lorong A1 (x=14) - One-way ke bawah untuk Forklift
+        AddNode("A1_T", 14, 4, NodeType.Intersection, "Simpang A1 Utara", "QR-WH01-A1-N");
+        AddNode("A1_1", 14, 9, NodeType.RackAccess, "Akses A01/A02");
+        AddNode("A1_2", 14, 15, NodeType.RackAccess, "Akses A03/A04");
+        AddNode("A1_B", 14, 20, NodeType.Intersection, "Simpang A1 Selatan");
+
+        // Lorong A2 (x=22) - One-way ke atas untuk Forklift
+        AddNode("A2_T", 22, 4, NodeType.Intersection, "Simpang A2 Utara");
+        AddNode("A2_1", 22, 9, NodeType.RackAccess, "Akses B01");
+        AddNode("A2_2", 22, 15, NodeType.RackAccess, "Akses B02");
+        AddNode("A2_B", 22, 20, NodeType.Intersection, "Simpang A2 Selatan", "QR-WH01-A2-S");
+
+        // Lorong B1 (x=32) - Dua arah lebar (Forklift & ReachTruck)
+        AddNode("B1_T", 32, 4, NodeType.Intersection, "Simpang B1 Utara");
+        AddNode("B1_1", 32, 9, NodeType.RackAccess, "Akses B03");
+        AddNode("B1_2", 32, 15, NodeType.RackAccess, "Akses B04");
+        AddNode("B1_B", 32, 20, NodeType.Intersection, "Simpang B1 Selatan", "QR-WH01-B1-S");
+
+        // 4. NavEdges
+        void AddEdge(string from, string to, bool oneWay, double maxWidth, string aisle, double congestion = 1.0)
+        {
+            var n1 = nodes[from];
+            var n2 = nodes[to];
+            var dist = n1.Coordinate.DistanceTo(n2.Coordinate);
+            db.NavEdges.Add(new NavEdge(Guid.NewGuid(), wh.Id, n1.Id, n2.Id, dist, oneWay, maxWidth, congestion, aisle));
+        }
+
+        // Jalur Staging
+        AddEdge("S1", "S2", false, 4.0, "Koridor Staging");
+        AddEdge("S2", "S3", false, 4.0, "Koridor Staging");
+
+        // Koridor Utama Utara & Selatan (dua arah, lebar 4m)
+        AddEdge("S1", "A1_T", false, 4.0, "Koridor Utara");
+        AddEdge("A1_T", "A2_T", false, 4.0, "Koridor Utara");
+        AddEdge("A2_T", "B1_T", false, 4.0, "Koridor Utara");
+
+        AddEdge("S3", "A1_B", false, 4.0, "Koridor Selatan");
+        AddEdge("A1_B", "A2_B", false, 4.0, "Koridor Selatan");
+        AddEdge("A2_B", "B1_B", false, 4.0, "Koridor Selatan");
+
+        // Lorong A1: One-Way ke Selatan (Utara -> Selatan), lebar 2.8m
+        AddEdge("A1_T", "A1_1", true, 2.8, "Lorong A1");
+        AddEdge("A1_1", "A1_2", true, 2.8, "Lorong A1");
+        AddEdge("A1_2", "A1_B", true, 2.8, "Lorong A1");
+
+        // Lorong A2: One-Way ke Utara (Selatan -> Utara), lebar 2.8m
+        AddEdge("A2_B", "A2_2", true, 2.8, "Lorong A2");
+        AddEdge("A2_2", "A2_1", true, 2.8, "Lorong A2");
+        AddEdge("A2_1", "A2_T", true, 2.8, "Lorong A2");
+
+        // Lorong B1: Dua arah lebar 3.5m
+        AddEdge("B1_T", "B1_1", false, 3.5, "Lorong B1");
+        AddEdge("B1_1", "B1_2", false, 3.5, "Lorong B1");
+        AddEdge("B1_2", "B1_B", false, 3.5, "Lorong B1");
+
+        // 5. 8 Rak Multi-Level (masing-masing 3 Bay x 3 Level = 9 bin/rak -> 72 StorageBins)
+        var rackDefs = new (string Code, Zone Zone, string AccessKey, double X, double Y)[]
+        {
+            ("A01", zoneA, "A1_1", 10, 7),
+            ("A02", zoneA, "A1_1", 16, 7),
+            ("A03", zoneA, "A1_2", 10, 13),
+            ("A04", zoneA, "A1_2", 16, 13),
+            ("B01", zoneB, "A2_1", 24, 7),
+            ("B02", zoneB, "A2_2", 24, 13),
+            ("B03", zoneB, "B1_1", 34, 7),
+            ("B04", zoneB, "B1_2", 34, 13)
+        };
+
+        var allBins = new List<StorageBin>();
+        foreach (var rd in rackDefs)
+        {
+            var rack = new Rack(Guid.NewGuid(), wh.Id, rd.Zone.Id, nodes[rd.AccessKey].Id, rd.Code, rd.X, rd.Y, 2.5, 4.0, 0, bayCount: 3, levelCount: 3);
+            db.Racks.Add(rack);
+
+            for (var bay = 1; bay <= 3; bay++)
+            {
+                for (var level = 1; level <= 3; level++)
+                {
+                    var bin = new StorageBin(Guid.NewGuid(), rack.Id, LocationCode.Create(rd.Code, bay, level));
+                    allBins.Add(bin);
+                    db.StorageBins.Add(bin);
+                }
+            }
+        }
+
+        // 6. 16 SKU Contoh + Penempatan di BinInventory
+        var skuDefs = new (string Code, string Name, string Category, string Unit, double Weight, string Location, int Qty)[]
+        {
+            ("SKU-1001", "Baut Baja M10 Box 100",       "Hardware",    "BOX", 4.5,  "A01-B01-L1", 120),
+            ("SKU-1002", "Mur Hex M10 Box 100",         "Hardware",    "BOX", 3.2,  "A01-B02-L1", 95),
+            ("SKU-1003", "Bearing SKF 6205",            "Sparepart",   "PCS", 0.4,  "A01-B03-L2", 210),
+            ("SKU-1004", "V-Belt A42 Industrial",       "Sparepart",   "PCS", 0.6,  "A02-B01-L1", 80),
+            ("SKU-1005", "Oli Hidrolik ISO VG 46 20L",  "Lubricant",   "PAIL",18.5, "A02-B02-L1", 40),
+            ("SKU-1006", "Filter Oli Forklift Toyota",  "Sparepart",   "PCS", 0.8,  "A02-B03-L3", 65),
+            ("SKU-1007", "Sarung Tangan Safety Nitril", "PPE",         "BOX", 1.2,  "A03-B01-L1", 150),
+            ("SKU-1008", "Helm Proyek SNI Kuning",      "PPE",         "PCS", 0.5,  "A03-B02-L2", 90),
+            ("SKU-1009", "Rompi Reflektif High-Vis",    "PPE",         "PCS", 0.3,  "A03-B03-L2", 110),
+            ("SKU-1010", "Lakban Bening 48mm Karton",   "Packaging",   "CTN", 9.0,  "A04-B01-L1", 75),
+            ("SKU-1011", "Stretch Film 50cm x 300m",    "Packaging",   "ROLL",3.8,  "A04-B02-L2", 130),
+            ("SKU-1012", "Kardus Packing 40x30x30",     "Packaging",   "BDL", 12.0, "A04-B03-L3", 60),
+            ("SKU-2001", "Pallet Plastik 120x100 Heavy","Bulk",        "PCS", 16.0, "B01-B01-L1", 35),
+            ("SKU-2002", "Motor Listrik 3-Phase 5HP",   "Machinery",   "UNIT",38.0, "B02-B02-L1", 12),
+            ("SKU-2003", "Kabel NYY 4x16mm Roll 100m",  "Electrical",  "ROLL",62.0, "B03-B01-L2", 18),
+            ("SKU-2004", "Panel MCB Distribution 12G",  "Electrical",  "UNIT",14.5, "B04-B03-L3", 25)
+        };
+
+        var binLookup = allBins.ToDictionary(b => b.LocationCode, StringComparer.OrdinalIgnoreCase);
+        foreach (var s in skuDefs)
+        {
+            var sku = new SkuItem(Guid.NewGuid(), s.Code, s.Name, s.Category, s.Unit, s.Weight);
+            db.SkuItems.Add(sku);
+
+            if (binLookup.TryGetValue(s.Location, out var bin))
+                db.BinInventories.Add(new BinInventory(Guid.NewGuid(), bin.Id, sku.Id, s.Qty));
+        }
+
+        // 7. 3 Akun Dummy RBAC (Password default dev: "Pass123!")
+        db.AppUsers.AddRange(
+            new AppUser(Guid.NewGuid(), wh.Id, "admin", "Administrator Gudang", passwordHasher.Hash("Pass123!"), UserRole.Admin),
+            new AppUser(Guid.NewGuid(), wh.Id, "supervisor", "Supervisor Operasional", passwordHasher.Hash("Pass123!"), UserRole.Supervisor),
+            new AppUser(Guid.NewGuid(), wh.Id, "operator", "Operator Picker 01", passwordHasher.Hash("Pass123!"), UserRole.Operator)
+        );
+
+        await db.SaveChangesAsync(ct);
+    }
+}
