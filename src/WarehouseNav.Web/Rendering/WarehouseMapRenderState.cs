@@ -1,4 +1,5 @@
 ﻿using WarehouseNav.Shared.DTOs;
+using WarehouseNav.Shared.Enums;
 
 namespace WarehouseNav.Web.Rendering;
 
@@ -44,5 +45,6 @@ public sealed class WarehouseMapRenderState
     public float AnimationPhase { get; set; }
 
     public Guid? CurrentUserId { get; set; }
+    public VehicleMode ActiveVehicleMode { get; set; } = VehicleMode.ReachTruck;
     public Dictionary<Guid, OperatorPositionDto> LiveOperators { get; } = [];
 }

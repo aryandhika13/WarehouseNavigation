@@ -2,6 +2,13 @@
 
 namespace WarehouseNav.Shared.DTOs;
 
+public sealed record WarehouseSummaryDto(
+    Guid Id,
+    string Code,
+    string Name,
+    double WidthMeters,
+    double HeightMeters);
+
 public sealed record ZoneDto(
     Guid Id,
     string Code,

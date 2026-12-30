@@ -78,12 +78,25 @@ else
                 </div>
             }
 
-            <!-- Card 1: Kendaraan, Titik Awal & Mode Tampilan -->
+            <!-- Card 1: Gudang, Kendaraan, Titik Awal & Mode Tampilan -->
             <div class="nav-card">
+                @if (_warehouses.Count > 1)
+                {
+                    <div class="field-group mb-2">
+                        <label class="field-label">Gudang (Warehouse)</label>
+                        <select class="dark-select" @bind="_warehouseId" @bind:after="SwitchWarehouseAsync">
+                            @foreach (var wh in _warehouses)
+                            {
+                                <option value="@wh.Id">@wh.Code — @wh.Name</option>
+                            }
+                        </select>
+                    </div>
+                }
+
                 <div class="controls-two-col">
                     <div class="field-group">
                         <label class="field-label">Kendaraan</label>
-                        <select class="dark-select" @bind="_vehicleMode">
+                        <select class="dark-select" @bind="_vehicleMode" @bind:after="SyncVehicleModeAsync">
                             @foreach (var mode in Enum.GetValues<VehicleMode>())
                             {
                                 <option value="@mode">@mode</option>
@@ -179,24 +192,6 @@ else
                     </div>
                 }
             </div>
-
-            <!-- Info Objek Dipilih & Lapor Halangan -->
-            @if (!string.IsNullOrEmpty(_hitInfo))
-            {
-                <div class="nav-card selected-info-card">
-                    <div class="nav-card-header">
-                        <span class="nav-card-title">Objek Dipilih</span>
-                        <button class="alert-banner-close" @onclick="ClearHitInfo">×</button>
-                    </div>
-                    <div class="selected-info-text">@_hitInfo</div>
-                    @if (_renderState.SelectedEdgeId.HasValue)
-                    {
-                        <button class="btn-obstacle-report" @onclick="ReportObstacleOnSelectedEdgeAsync">
-                            Laporkan Halangan di Lorong Ini
-                        </button>
-                    }
-                </div>
-            }
 
             <!-- Control Room (Supervisor/Admin) -->
             @if ((Auth.IsInRole(UserRole.Supervisor) || Auth.IsInRole(UserRole.Admin)) && _renderState.LiveOperators.Count > 0)
@@ -331,56 +326,79 @@ else
                 </button>
             </div>
 
-            <!-- Floating Selected Rack / Location Card (Appears instantly on rack click) -->
+            <!-- Floating Selected Rack / Location Card (Appears instantly on box click) -->
             @if (_selectedLocation is { } loc)
             {
+                var primaryItem = _selectedSlotItems.FirstOrDefault();
+
                 <div class="map-location-card">
-                    <div class="loc-card-header">
-                        <div class="loc-card-title-group">
-                            <span class="loc-zone-dot" style="background:@loc.ZoneColor;"></span>
-                            <div>
-                                <div class="loc-card-code">@loc.LocationCode</div>
-                                <div class="loc-card-zone">@loc.ZoneLabel · Bay @loc.Bay · Level @loc.Level</div>
-                            </div>
+                    <div class="loc-card-top">
+                        <div>
+                            <div class="loc-card-code">@loc.LocationCode</div>
+                            <div class="loc-card-zone">@loc.ZoneLabel</div>
                         </div>
-                        <button class="alert-banner-close" @onclick="ClearHitInfo" title="Tutup">×</button>
+                        <div class="loc-card-top-right">
+                            <button class="loc-detail-link" @onclick="() => _showLocationDetail = !_showLocationDetail">
+                                @(_showLocationDetail ? "Tutup" : "Detail →")
+                            </button>
+                            <button class="alert-banner-close" @onclick="ClearHitInfo" title="Tutup">×</button>
+                        </div>
                     </div>
 
-                    <div class="loc-card-coords">
-                        <span>Rak <strong>@loc.RackCode</strong></span>
-                        <span>·</span>
-                        <span>Posisi (@loc.PosX.ToString("0.#")m, @loc.PosY.ToString("0.#")m)</span>
-                    </div>
+                    @if (_showLocationDetail)
+                    {
+                        <div class="loc-card-coords">
+                            <span>Rak <strong>@loc.RackCode</strong> · Bay @loc.Bay · L@loc.Level</span>
+                            <span>(@loc.PosX.ToString("0.#")m, @loc.PosY.ToString("0.#")m)</span>
+                        </div>
+                    }
+
+                    <div class="loc-card-divider"></div>
 
                     @if (_loadingSelectedItems)
                     {
-                        <div class="loc-card-loading">Memuat data SKU di lokasi ini...</div>
+                        <div class="loc-card-loading">Memuat isi box...</div>
                     }
-                    else if (_selectedSlotItems.Count > 0)
+                    else if (primaryItem is not null)
                     {
-                        <div class="loc-sku-list">
-                            @foreach (var item in _selectedSlotItems.Take(3))
-                            {
-                                <div class="loc-sku-row">
-                                    <div class="loc-sku-info">
-                                        <div class="loc-sku-head">
-                                            <strong>@item.SkuCode</strong>
-                                            <span class="loc-sku-bin">@item.LocationCode</span>
-                                        </div>
-                                        <div class="loc-sku-name">@item.SkuName (Stok: @item.Quantity @item.Unit)</div>
-                                    </div>
-                                    <div class="loc-sku-actions">
-                                        <button class="btn-chip-ghost" @onclick="() => AddToPicklist(item)">+List</button>
-                                        <button class="btn-chip-go" @onclick="() => NavigateSingleAsync(item)">Go</button>
-                                    </div>
-                                </div>
-                            }
+                        <div class="loc-box-content">
+                            <div class="loc-box-sku-row">
+                                <span class="loc-box-sku-code">@primaryItem.SkuCode</span>
+                                <span class="loc-box-stock">Stok: @primaryItem.Quantity</span>
+                            </div>
+                            <div class="loc-box-sku-name" title="@primaryItem.SkuName">@primaryItem.SkuName</div>
+                        </div>
+
+                        <div class="loc-box-actions">
+                            <button class="loc-btn-picklist" @onclick="() => AddToPicklist(primaryItem)">
+                                + Picklist
+                            </button>
+                            <button class="loc-btn-route" @onclick="() => NavigateSingleAsync(primaryItem)">
+                                Rute ke Sini
+                            </button>
                         </div>
                     }
                     else
                     {
-                        <div class="loc-card-empty">Belum ada SKU tercatat pada slot ini.</div>
+                        <div class="loc-card-empty">Slot ini belum memiliki data SKU.</div>
                     }
+                </div>
+            }
+
+            <!-- Floating Selected Edge Obstacle Report (appears only when clicking an aisle edge) -->
+            @if (_renderState.SelectedEdgeId.HasValue && !string.IsNullOrEmpty(_selectedEdgeInfo))
+            {
+                <div class="map-location-card">
+                    <div class="loc-card-top">
+                        <div>
+                            <div class="loc-card-code">Lorong Dipilih</div>
+                            <div class="loc-card-zone">@_selectedEdgeInfo</div>
+                        </div>
+                        <button class="alert-banner-close" @onclick="ClearHitInfo" title="Tutup">×</button>
+                    </div>
+                    <button class="btn-obstacle-report mt-2" @onclick="ReportObstacleOnSelectedEdgeAsync">
+                        Laporkan Halangan di Lorong Ini
+                    </button>
                 </div>
             }
 
@@ -452,10 +470,12 @@ else
     {
         IsIsometric = true,
         ShowNodesAndEdges = false,
-        ShowZoneFloorLabels = false
+        ShowZoneFloorLabels = false,
+        ActiveVehicleMode = VehicleMode.ReachTruck
     };
 
     private Guid _warehouseId;
+    private List<WarehouseSummaryDto> _warehouses = [];
     private Guid _startNodeId;
     private Guid? _preSimulationStartNodeId;
     private VehicleMode _vehicleMode = VehicleMode.ReachTruck;
@@ -463,11 +483,12 @@ else
     private List<InventorySearchResultDto> _searchResults = [];
     private readonly List<InventorySearchResultDto> _picklist = [];
     private string? _statusMessage;
-    private string? _hitInfo;
+    private string? _selectedEdgeInfo;
     private bool _loadingRoute;
     private SelectedLocationInfo? _selectedLocation;
     private List<InventorySearchResultDto> _selectedSlotItems = [];
     private bool _loadingSelectedItems;
+    private bool _showLocationDetail;
     private string _hubStatus = "Connecting...";
 
     private sealed record SelectedLocationInfo(
@@ -493,6 +514,15 @@ else
 
         _warehouseId = Auth.CurrentUser?.DefaultWarehouseId
             ?? Guid.Parse(Config["DefaultWarehouseId"] ?? "10000000-0000-0000-0000-000000000001");
+
+        try
+        {
+            _warehouses = (await Api.GetWarehousesAsync()).ToList();
+        }
+        catch
+        {
+            _warehouses = [];
+        }
 
         await LoadMapAsync();
 
@@ -552,6 +582,40 @@ else
             : "Mode Offline";
     }
 
+    private async Task SwitchWarehouseAsync()
+    {
+        if (SimWalkProvider.IsRunning)
+            await SimWalkProvider.StopAsync();
+
+        _picklist.Clear();
+        _searchResults = [];
+        _searchQuery = string.Empty;
+        _statusMessage = null;
+        _renderState.ActiveRoute = null;
+        _renderState.LiveOperators.Clear();
+        _activeInstructionIndex = 0;
+        _startNodeId = Guid.Empty;
+        _preSimulationStartNodeId = null;
+        ClearHitInfo();
+
+        await LoadMapAsync(force: true);
+        _canvasRef?.FitToScreen();
+
+        try
+        {
+            var activeOps = await HubClient.ConnectAndJoinAsync(_warehouseId);
+            foreach (var op in activeOps)
+                _renderState.LiveOperators[op.UserId] = op;
+            _hubStatus = "Connected";
+        }
+        catch (Exception ex)
+        {
+            _hubStatus = $"Offline ({ex.Message})";
+        }
+
+        SyncHeaderState();
+    }
+
     private async Task LoadMapAsync(bool force = false)
     {
         _renderState.Map = await Api.GetMapAsync(_warehouseId, force);
@@ -566,6 +630,22 @@ else
         }
         _canvasRef?.Refresh();
         SyncHeaderState();
+    }
+
+    private async Task SyncVehicleModeAsync()
+    {
+        _renderState.ActiveVehicleMode = _vehicleMode;
+
+        if (Auth.CurrentUser is { } user &&
+            _renderState.LiveOperators.TryGetValue(user.UserId, out var existing))
+        {
+            _renderState.LiveOperators[user.UserId] = existing with { VehicleMode = _vehicleMode };
+        }
+
+        _canvasRef?.Refresh();
+
+        if (_picklist.Count > 0 && _renderState.ActiveRoute is not null)
+            await ComputePicklistRouteAsync();
     }
 
     private async Task SyncStartNodeAsync()
@@ -753,7 +833,7 @@ else
                 var zoneLabel = zone is not null ? $"{zone.Code} · {zone.Name}" : "Gudang";
                 var zoneColor = !string.IsNullOrWhiteSpace(zone?.ColorHex) ? zone.ColorHex : "#38bdf8";
 
-                _hitInfo = $"Lokasi {locationCode} ({rack.BayCount} Bay × {rack.LevelCount} Level)";
+                _selectedEdgeInfo = null;
                 _selectedLocation = new SelectedLocationInfo(
                     rack.Id, rack.Code, bay, level, locationCode, zoneLabel, zoneColor, rack.PosX, rack.PosY);
 
@@ -781,7 +861,7 @@ else
             _selectedSlotItems = [];
 
             var edge = _renderState.Map?.Edges.FirstOrDefault(e => e.Id == hit.EdgeId.Value);
-            _hitInfo = edge is not null
+            _selectedEdgeInfo = edge is not null
                 ? $"Lorong {edge.AisleName ?? "-"} ({edge.DistanceMeters:0.#}m, Max {edge.MaxWidthMeters:0.#}m{(edge.IsOneWay ? ", One-Way" : "")})"
                 : null;
         }
@@ -803,7 +883,7 @@ else
 
                 _startNodeId = node.Id;
                 _preSimulationStartNodeId = node.Id;
-                _hitInfo = $"Titik awal diubah ke: {node.Label ?? node.NodeType.ToString()}";
+                _selectedEdgeInfo = null;
                 await ResetOperatorPositionToStartNodeAsync();
             }
         }
@@ -815,10 +895,11 @@ else
 
     private void ClearHitInfo()
     {
-        _hitInfo = null;
+        _selectedEdgeInfo = null;
         _selectedLocation = null;
         _selectedSlotItems = [];
         _loadingSelectedItems = false;
+        _showLocationDetail = false;
         _renderState.SelectedRackId = null;
         _renderState.SelectedBay = null;
         _renderState.SelectedLevel = null;

@@ -26,6 +26,12 @@ public sealed class WarehouseApiClient(HttpClient http)
         return (data, null);
     }
 
+    public async Task<IReadOnlyList<WarehouseSummaryDto>> GetWarehousesAsync()
+    {
+        var result = await http.GetFromJsonAsync<List<WarehouseSummaryDto>>("api/warehouses", JsonOptions);
+        return result ?? [];
+    }
+
     public async Task<WarehouseMapDto?> GetMapAsync(Guid warehouseId, bool forceRefresh = false)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, $"api/warehouses/{warehouseId}/map");

@@ -12,6 +12,14 @@ namespace WarehouseNav.API.Controllers;
 [Authorize]
 public sealed class WarehousesController(ISender sender) : ControllerBase
 {
+    [HttpGet]
+    [ProducesResponseType(typeof(IReadOnlyList<WarehouseSummaryDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAll(CancellationToken ct)
+    {
+        var list = await sender.Send(new GetWarehousesQuery(), ct);
+        return Ok(list);
+    }
+
     [HttpGet("{id:guid}/map")]
     [ProducesResponseType(typeof(WarehouseMapDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status304NotModified)]
