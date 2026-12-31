@@ -73,6 +73,55 @@
         }
     }
 
+    <!-- 3b. Marka Lantai Satu Arah (Double-Chevron menyatu dengan lantai di 2.5D & 2D) -->
+    @foreach (var edge in map.Edges)
+    {
+        if (!edge.IsOneWay || edge.IsBlocked)
+            continue;
+
+        if (!nodeMap.TryGetValue(edge.FromNodeId, out var from) ||
+            !nodeMap.TryGetValue(edge.ToNodeId, out var to))
+            continue;
+
+        var dx = to.PosX - from.PosX;
+        var dy = to.PosY - from.PosY;
+        var len = Math.Sqrt((dx * dx) + (dy * dy));
+        if (len < 0.8)
+            continue;
+
+        var ux = dx / len;
+        var uy = dy / len;
+        var vx = -uy;
+        var vy = ux;
+
+        var midX = (from.PosX + to.PosX) * 0.5;
+        var midY = (from.PosY + to.PosY) * 0.5;
+
+        var scale = Math.Min(1.0, len / 3.4);
+        var halfW = 0.82 * scale;
+        var tipLen = 0.62 * scale;
+        var thick = 0.34 * scale;
+        var offsets = new[] { -0.18 * scale, 0.52 * scale };
+
+        <g style="pointer-events: none;">
+            @for (var ci = 0; ci < offsets.Length; ci++)
+            {
+                var c = offsets[ci];
+                var p1 = ToLocal(midX + ((c - tipLen * 0.5) * ux) - (halfW * vx),         midY + ((c - tipLen * 0.5) * uy) - (halfW * vy),         iso);
+                var p2 = ToLocal(midX + ((c + tipLen * 0.5) * ux),                        midY + ((c + tipLen * 0.5) * uy),                        iso);
+                var p3 = ToLocal(midX + ((c - tipLen * 0.5) * ux) + (halfW * vx),         midY + ((c - tipLen * 0.5) * uy) + (halfW * vy),         iso);
+                var p4 = ToLocal(midX + ((c - tipLen * 0.5 - thick) * ux) + (halfW * vx), midY + ((c - tipLen * 0.5 - thick) * uy) + (halfW * vy), iso);
+                var p5 = ToLocal(midX + ((c + tipLen * 0.5 - thick) * ux),                midY + ((c + tipLen * 0.5 - thick) * uy),                iso);
+                var p6 = ToLocal(midX + ((c - tipLen * 0.5 - thick) * ux) - (halfW * vx), midY + ((c - tipLen * 0.5 - thick) * uy) - (halfW * vy), iso);
+
+                var fillOpacity = ci == 1 ? "0.84" : "0.62";
+                <polygon points="@WarehouseMapRenderer.PointsAttr(p1, p2, p3, p4, p5, p6)"
+                         fill="#f59e0b" fill-opacity="@fillOpacity"
+                         stroke="#fbbf24" stroke-opacity="0.4" stroke-width="0.7" stroke-linejoin="round" />
+            }
+        </g>
+    }
+
     <!-- 4. NavEdges (Lorong, Obstacle) -->
     @foreach (var edge in map.Edges)
     {
@@ -297,22 +346,130 @@
                 <polygon points="@WarehouseMapRenderer.PointsAttr(sh00, sh10, sh11, sh01)"
                          fill="#111827" stroke="#334155" stroke-width="0.9" />
 
-                <!-- Back Upright Steel Posts (combined into 1 <path>!) -->
+                <!-- Back Upright Steel Posts & Left End-Frame Bracing (drawn behind shelves) -->
                 @{
-                    var backPostsPath = new System.Text.StringBuilder(256);
-                    for (var b = 0; b <= bayCount; b++)
+                    var isTopHorizontal = isHorizontal && ry0 < map.HeightMeters * 0.5;
+                    var backPostsPath = new System.Text.StringBuilder(384);
+                    var backBracePath = new System.Text.StringBuilder(256);
+
+                    if (isHorizontal)
                     {
-                        var px = isHorizontal ? rx0 + (b * bayStepX) : rx0;
-                        var py = isHorizontal ? ry0 : ry0 + (b * bayStepY);
-                        var pBot = ToLocal(px, py, true, 0);
-                        var pTop = ToLocal(px, py, true, totalHeightZ);
-                        backPostsPath.Append('M').Append(F(pBot.X)).Append(' ').Append(F(pBot.Y))
-                                     .Append('L').Append(F(pTop.X)).Append(' ').Append(F(pTop.Y));
+                        if (isTopHorizontal)
+                        {
+                            // Rak sisi atas (ungu, menghadap +Y): belakang di y = ry0 (tiang tiap bay + rel atas belakang)
+                            // + tiang sudut kiri depan (rx0, ry1) & rel atas kiri (x = rx0 berada di belakang semua box)
+                            for (var b = 0; b <= bayCount; b++)
+                            {
+                                var px = rx0 + (b * bayStepX);
+                                var pBot = ToLocal(px, ry0, true, 0);
+                                var pTop = ToLocal(px, ry0, true, totalHeightZ);
+                                backPostsPath.Append('M').Append(F(pBot.X)).Append(' ').Append(F(pBot.Y))
+                                             .Append('L').Append(F(pTop.X)).Append(' ').Append(F(pTop.Y));
+                            }
+                            var flBot = ToLocal(rx0, ry1, true, 0);
+                            var flTop = ToLocal(rx0, ry1, true, totalHeightZ);
+                            backPostsPath.Append('M').Append(F(flBot.X)).Append(' ').Append(F(flBot.Y))
+                                         .Append('L').Append(F(flTop.X)).Append(' ').Append(F(flTop.Y));
+
+                            var bt0 = ToLocal(rx0, ry0, true, totalHeightZ);
+                            var bt1 = ToLocal(rx1, ry0, true, totalHeightZ);
+                            var lt1 = ToLocal(rx0, ry1, true, totalHeightZ);
+                            backPostsPath.Append('M').Append(F(bt0.X)).Append(' ').Append(F(bt0.Y))
+                                         .Append('L').Append(F(bt1.X)).Append(' ').Append(F(bt1.Y))
+                                         .Append('M').Append(F(bt0.X)).Append(' ').Append(F(bt0.Y))
+                                         .Append('L').Append(F(lt1.X)).Append(' ').Append(F(lt1.Y));
+                        }
+                        else
+                        {
+                            // Rak sisi bawah (oranye, menghadap -Y): sisi buka di y = ry0 -> 2 tiang sudut kiri & kanan + rel atas kiri
+                            var blBot = ToLocal(rx0, ry0, true, 0);
+                            var blTop = ToLocal(rx0, ry0, true, totalHeightZ);
+                            var brBot = ToLocal(rx1, ry0, true, 0);
+                            var brTop = ToLocal(rx1, ry0, true, totalHeightZ);
+                            var lt1 = ToLocal(rx0, ry1, true, totalHeightZ);
+                            backPostsPath.Append('M').Append(F(blBot.X)).Append(' ').Append(F(blBot.Y))
+                                         .Append('L').Append(F(blTop.X)).Append(' ').Append(F(blTop.Y))
+                                         .Append('M').Append(F(brBot.X)).Append(' ').Append(F(brBot.Y))
+                                         .Append('L').Append(F(brTop.X)).Append(' ').Append(F(brTop.Y))
+                                         .Append('M').Append(F(blTop.X)).Append(' ').Append(F(blTop.Y))
+                                         .Append('L').Append(F(lt1.X)).Append(' ').Append(F(lt1.Y));
+                        }
+
+                        // Cross-bracing sisi KIRI (x = rx0, dari ry0 ke ry1)
+                        for (var level = 1; level <= levelCount; level++)
+                        {
+                            var zLow = (level - 1) * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                            var zHigh = level * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                            var a = ToLocal(rx0, ry0, true, zLow);
+                            var b = ToLocal(rx0, ry1, true, zHigh);
+                            var c = ToLocal(rx0, ry1, true, zLow);
+                            var d = ToLocal(rx0, ry0, true, zHigh);
+                            backBracePath.Append('M').Append(F(a.X)).Append(' ').Append(F(a.Y))
+                                         .Append('L').Append(F(b.X)).Append(' ').Append(F(b.Y))
+                                         .Append('M').Append(F(c.X)).Append(' ').Append(F(c.Y))
+                                         .Append('L').Append(F(d.X)).Append(' ').Append(F(d.Y));
+                        }
                     }
-                    var brBot = ToLocal(rx1, ry0, true, 0);
-                    var brTop = ToLocal(rx1, ry0, true, totalHeightZ);
-                    backPostsPath.Append('M').Append(F(brBot.X)).Append(' ').Append(F(brBot.Y))
-                                 .Append('L').Append(F(brTop.X)).Append(' ').Append(F(brTop.Y));
+                    else
+                    {
+                        for (var b = 0; b <= bayCount; b++)
+                        {
+                            var py = ry0 + (b * bayStepY);
+                            if (b == 0 || b == bayCount)
+                            {
+                                var pBot = ToLocal(rx0, py, true, 0);
+                                var pTop = ToLocal(rx0, py, true, totalHeightZ);
+                                backPostsPath.Append('M').Append(F(pBot.X)).Append(' ').Append(F(pBot.Y))
+                                             .Append('L').Append(F(pTop.X)).Append(' ').Append(F(pTop.Y));
+                            }
+                            else
+                            {
+                                for (var dl = 1; dl <= levelCount; dl++)
+                                {
+                                    if (HasMultiBayCrateCrossing(rack, hasOccupancyData, stopHighlights, b, dl))
+                                        continue;
+
+                                    var zPostLow = dl == 1 ? 0 : (dl - 1) * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                                    var zPostHigh = dl == levelCount ? totalHeightZ : dl * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                                    var pBot = ToLocal(rx0, py, true, zPostLow);
+                                    var pTop = ToLocal(rx0, py, true, zPostHigh);
+                                    backPostsPath.Append('M').Append(F(pBot.X)).Append(' ').Append(F(pBot.Y))
+                                                 .Append('L').Append(F(pTop.X)).Append(' ').Append(F(pTop.Y));
+                                }
+                            }
+                        }
+                        var brBot = ToLocal(rx1, ry0, true, 0);
+                        var brTop = ToLocal(rx1, ry0, true, totalHeightZ);
+                        var blBackTop = ToLocal(rx0, ry0, true, totalHeightZ);
+                        backPostsPath.Append('M').Append(F(brBot.X)).Append(' ').Append(F(brBot.Y))
+                                     .Append('L').Append(F(brTop.X)).Append(' ').Append(F(brTop.Y))
+                                     .Append('M').Append(F(blBackTop.X)).Append(' ').Append(F(blBackTop.Y))
+                                     .Append('L').Append(F(brTop.X)).Append(' ').Append(F(brTop.Y));
+
+                        // Cross-bracing + horizontal tie-beams sisi BELAKANG (y = ry0) agar serasi dengan sisi depan & pembatas antar bay
+                        for (var level = 1; level <= levelCount; level++)
+                        {
+                            var zLow = (level - 1) * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                            var zHigh = level * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                            var tie0 = ToLocal(rx0, ry0, true, zLow);
+                            var tie1 = ToLocal(rx1, ry0, true, zLow);
+                            backPostsPath.Append('M').Append(F(tie0.X)).Append(' ').Append(F(tie0.Y))
+                                         .Append('L').Append(F(tie1.X)).Append(' ').Append(F(tie1.Y));
+
+                            var a = ToLocal(rx0, ry0, true, zLow);
+                            var b = ToLocal(rx1, ry0, true, zHigh);
+                            var c = ToLocal(rx1, ry0, true, zLow);
+                            var d = ToLocal(rx0, ry0, true, zHigh);
+                            backBracePath.Append('M').Append(F(a.X)).Append(' ').Append(F(a.Y))
+                                         .Append('L').Append(F(b.X)).Append(' ').Append(F(b.Y))
+                                         .Append('M').Append(F(c.X)).Append(' ').Append(F(c.Y))
+                                         .Append('L').Append(F(d.X)).Append(' ').Append(F(d.Y));
+                        }
+                    }
+                }
+                @if (backBracePath.Length > 0)
+                {
+                    <path d="@backBracePath.ToString()" fill="none" stroke="@braceColor" stroke-width="1" stroke-opacity="0.7" />
                 }
                 <path d="@backPostsPath.ToString()" fill="none" stroke="@postColor" stroke-width="1.5" stroke-opacity="0.8" />
 
@@ -395,6 +552,15 @@
                                          fill="@deckTopFill" stroke="@deckStroke"
                                          stroke-width="@(isSlotPulledOut ? "1.1" : "0.75")" />
                             </g>
+
+                            var beamP0 = isHorizontal
+                                ? ToLocal(rx0 + ((bay - 1) * bayStepX), ry1, true, shelfZ)
+                                : ToLocal(rx1, ry0 + ((bay - 1) * bayStepY), true, shelfZ);
+                            var beamP1 = isHorizontal
+                                ? ToLocal(rx0 + (bay * bayStepX), ry1, true, shelfZ)
+                                : ToLocal(rx1, ry0 + (bay * bayStepY), true, shelfZ);
+                            <line x1="@F(beamP0.X)" y1="@F(beamP0.Y)" x2="@F(beamP1.X)" y2="@F(beamP1.Y)"
+                                  stroke="@beamColor" stroke-width="2.1" stroke-linecap="round" style="pointer-events: none;" />
                         }
 
                         var endBay = anchorBay + spanBays - 1;
@@ -468,44 +634,96 @@
                             var tapeA = ToLocal((cx0 + cx1) * 0.5, cy0 + 0.06, true, mergedCrateTopZ);
                             var tapeB = ToLocal((cx0 + cx1) * 0.5, cy1 - 0.06, true, mergedCrateTopZ);
 
-                            <g class="rack-slot-drawer @(isSlotPulledOut ? "is-pulled-out" : null)"
-                               style="@(isSlotPulledOut ? $"transform: translate({F(pullDx)}px, {F(pullDy)}px);" : null)"
-                               @onpointerenter="() => OnSlotHover.InvokeAsync((currentRack.Id, anchorBay, anchorLevel))">
-                                <polygon points="@WarehouseMapRenderer.PointsAttr(pt01, pt11, pb11, pb01)" fill="#92400e" />
-                                <polygon points="@WarehouseMapRenderer.PointsAttr(pt10, pt11, pb11, pb10)" fill="#78350f" />
-                                <polygon points="@WarehouseMapRenderer.PointsAttr(pt00, pt10, pt11, pt01)" fill="#b45309" />
-                                <polygon points="@WarehouseMapRenderer.PointsAttr(ct01, ct11, cb11, cb01)" fill="@leftCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
-                                <polygon points="@WarehouseMapRenderer.PointsAttr(ct10, ct11, cb11, cb10)" fill="@rightCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
-                                <polygon points="@WarehouseMapRenderer.PointsAttr(ct00, ct10, ct11, ct01)" fill="@topCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
+                            var pLeft = WarehouseMapRenderer.PointsAttr(pt01, pt11, pb11, pb01);
+                            var pRight = WarehouseMapRenderer.PointsAttr(pt10, pt11, pb11, pb10);
+                            var pTop = WarehouseMapRenderer.PointsAttr(pt00, pt10, pt11, pt01);
+                            var cLeft = WarehouseMapRenderer.PointsAttr(ct01, ct11, cb11, cb01);
+                            var cRight = WarehouseMapRenderer.PointsAttr(ct10, ct11, cb11, cb10);
+                            var cTop = WarehouseMapRenderer.PointsAttr(ct00, ct10, ct11, ct01);
+                            var capAnchorBay = anchorBay;
+                            var capAnchorLevel = anchorLevel;
+                            var slotDrawerStyle = isSlotPulledOut
+                                ? $"transform: translate({F(pullDx)}px, {F(pullDy)}px);"
+                                : null;
+
+                            <g class="rack-slot-drawer @(isSlotPulledOut ? "is-pulled-out" : "")"
+                               style="@slotDrawerStyle"
+                               @onpointerenter="() => OnSlotHover.InvokeAsync((currentRack.Id, capAnchorBay, capAnchorLevel))">
+                                <polygon points="@pLeft" fill="#92400e" />
+                                <polygon points="@pRight" fill="#78350f" />
+                                <polygon points="@pTop" fill="#b45309" />
+                                <polygon points="@cLeft" fill="@leftCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
+                                <polygon points="@cRight" fill="@rightCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
+                                <polygon points="@cTop" fill="@topCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
                                 <line x1="@F(tapeA.X)" y1="@F(tapeA.Y)" x2="@F(tapeB.X)" y2="@F(tapeB.Y)"
                                       stroke="rgba(255,255,255,0.32)" stroke-width="1.1" />
                             </g>
                         }
-                    }
 
-                    <!-- Front Horizontal Load Beams per bay (skip beam segment if a tall multi-level crate spans through this level) -->
-                    @for (var bay = 1; bay <= bayCount; bay++)
-                    {
-                        var bayIdx = bay;
-                        var hasTallCratePassingThrough = hasOccupancyData && rack.OccupiedSlots!.Any(s =>
-                            bayIdx >= s.BayNumber && bayIdx < s.BayNumber + Math.Max(1, s.BaySpan) &&
-                            levelIdx > s.LevelNumber && levelIdx < s.LevelNumber + Math.Max(1, s.LevelSpan));
-                        if (hasTallCratePassingThrough)
-                            continue;
+                        @if (!isHorizontal && bayIdx < bayCount)
+                        {
+                            // Pembatas antar storage_bins (besi X + tiang depan + rel atas) pada batas bay b & bay b+1.
+                            // Digambar SETELAH bay b (di depan bay b) dan SEBELUM bay b+1 (di belakang bay b+1) agar besi di belakang box tidak tembus menutupi box.
+                            var deferDivider = isSlotOccupied && endLevel > levelIdx;
+                            if (!deferDivider)
+                            {
+                                var divStartLevel = (isSlotOccupied && bayIdx == endBay && levelIdx == endLevel)
+                                    ? anchorLevel
+                                    : levelIdx;
+                                var pyDiv = ry0 + (bayIdx * bayStepY);
+                                var divTiePath = new System.Text.StringBuilder(128);
+                                var divBracePath = new System.Text.StringBuilder(192);
+                                var divPostPath = new System.Text.StringBuilder(192);
 
-                        if (isHorizontal)
-                        {
-                            var b0 = ToLocal(rx0 + ((bay - 1) * bayStepX), ry1, true, shelfZ);
-                            var b1 = ToLocal(rx0 + (bay * bayStepX), ry1, true, shelfZ);
-                            <line x1="@F(b0.X)" y1="@F(b0.Y)" x2="@F(b1.X)" y2="@F(b1.Y)"
-                                  stroke="@beamColor" stroke-width="2.1" stroke-linecap="round" />
-                        }
-                        else
-                        {
-                            var b0 = ToLocal(rx1, ry0 + ((bay - 1) * bayStepY), true, shelfZ);
-                            var b1 = ToLocal(rx1, ry0 + (bay * bayStepY), true, shelfZ);
-                            <line x1="@F(b0.X)" y1="@F(b0.Y)" x2="@F(b1.X)" y2="@F(b1.Y)"
-                                  stroke="@beamColor" stroke-width="2.1" stroke-linecap="round" />
+                                for (var dl = divStartLevel; dl <= levelIdx; dl++)
+                                {
+                                    var crossesMultiBay = HasMultiBayCrateCrossing(rack, hasOccupancyData, stopHighlights, bayIdx, dl);
+                                    if (crossesMultiBay)
+                                        continue;
+
+                                    var zLow = (dl - 1) * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                                    var zHigh = dl * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+
+                                    var t0 = ToLocal(rx0, pyDiv, true, zLow);
+                                    var t1 = ToLocal(rx1, pyDiv, true, zLow);
+                                    divTiePath.Append('M').Append(F(t0.X)).Append(' ').Append(F(t0.Y))
+                                              .Append('L').Append(F(t1.X)).Append(' ').Append(F(t1.Y));
+
+                                    var xa = ToLocal(rx0, pyDiv, true, zLow);
+                                    var xb = ToLocal(rx1, pyDiv, true, zHigh);
+                                    var xc = ToLocal(rx1, pyDiv, true, zLow);
+                                    var xd = ToLocal(rx0, pyDiv, true, zHigh);
+                                    divBracePath.Append('M').Append(F(xa.X)).Append(' ').Append(F(xa.Y))
+                                                .Append('L').Append(F(xb.X)).Append(' ').Append(F(xb.Y))
+                                                .Append('M').Append(F(xc.X)).Append(' ').Append(F(xc.Y))
+                                                .Append('L').Append(F(xd.X)).Append(' ').Append(F(xd.Y));
+
+                                    var zPostLow = dl == 1 ? 0 : zLow;
+                                    var zPostHigh = dl == levelCount ? totalHeightZ : zHigh;
+                                    var fp0 = ToLocal(rx1, pyDiv, true, zPostLow);
+                                    var fp1 = ToLocal(rx1, pyDiv, true, zPostHigh);
+                                    divPostPath.Append('M').Append(F(fp0.X)).Append(' ').Append(F(fp0.Y))
+                                               .Append('L').Append(F(fp1.X)).Append(' ').Append(F(fp1.Y));
+                                }
+
+                                if (levelIdx == levelCount && !HasMultiBayCrateCrossing(rack, hasOccupancyData, stopHighlights, bayIdx, levelCount))
+                                {
+                                    var td0 = ToLocal(rx0, pyDiv, true, totalHeightZ);
+                                    var td1 = ToLocal(rx1, pyDiv, true, totalHeightZ);
+                                    divPostPath.Append('M').Append(F(td0.X)).Append(' ').Append(F(td0.Y))
+                                               .Append('L').Append(F(td1.X)).Append(' ').Append(F(td1.Y));
+                                }
+
+                                if (divBracePath.Length > 0)
+                                {
+                                    <path d="@divBracePath.ToString()" fill="none" stroke="@braceColor" stroke-width="1.05" stroke-opacity="0.88" style="pointer-events: none;" />
+                                    <path d="@divTiePath.ToString()" fill="none" stroke="@postColor" stroke-width="1.25" stroke-opacity="0.82" stroke-linecap="round" style="pointer-events: none;" />
+                                }
+                                if (divPostPath.Length > 0)
+                                {
+                                    <path d="@divPostPath.ToString()" fill="none" stroke="@postColor" stroke-width="1.9" stroke-linecap="round" style="pointer-events: none;" />
+                                }
+                            }
                         }
                     }
 
@@ -515,45 +733,86 @@
                           stroke="@postColor" stroke-width="1.5" stroke-linecap="round" />
                 }
 
-                <!-- Front Uprights + Top Rails + Diagonal Cross-Bracing (combined into 2 <path>s!) -->
+                <!-- Front End-Frame Uprights + Top Rails + End-Frame Cross-Bracing -->
                 @{
-                    var frontPostsPath = new System.Text.StringBuilder(256);
-                    for (var b = 0; b <= bayCount; b++)
-                    {
-                        var px = isHorizontal ? rx0 + (b * bayStepX) : rx1;
-                        var py = isHorizontal ? ry1 : ry0 + (b * bayStepY);
-                        var pBot = ToLocal(px, py, true, 0);
-                        var pTop = ToLocal(px, py, true, totalHeightZ);
-                        frontPostsPath.Append('M').Append(F(pBot.X)).Append(' ').Append(F(pBot.Y))
-                                      .Append('L').Append(F(pTop.X)).Append(' ').Append(F(pTop.Y));
-                    }
-                    var flPostBot = ToLocal(rx0, ry1, true, 0);
-                    var flPostTop = ToLocal(rx0, ry1, true, totalHeightZ);
-                    frontPostsPath.Append('M').Append(F(flPostBot.X)).Append(' ').Append(F(flPostBot.Y))
-                                  .Append('L').Append(F(flPostTop.X)).Append(' ').Append(F(flPostTop.Y));
+                    var frontPostsPath = new System.Text.StringBuilder(384);
+                    var bracePath = new System.Text.StringBuilder(256);
 
-                    var tf00 = ToLocal(rx0, ry0, true, totalHeightZ);
                     var tf10 = ToLocal(rx1, ry0, true, totalHeightZ);
                     var tf11 = ToLocal(rx1, ry1, true, totalHeightZ);
                     var tf01 = ToLocal(rx0, ry1, true, totalHeightZ);
-                    frontPostsPath.Append('M').Append(F(tf00.X)).Append(' ').Append(F(tf00.Y))
-                                  .Append('L').Append(F(tf10.X)).Append(' ').Append(F(tf10.Y))
-                                  .Append('M').Append(F(tf01.X)).Append(' ').Append(F(tf01.Y))
-                                  .Append('L').Append(F(tf11.X)).Append(' ').Append(F(tf11.Y));
 
-                    var bracePath = new System.Text.StringBuilder(256);
-                    for (var level = 1; level <= levelCount; level++)
+                    if (isHorizontal)
                     {
-                        var zLow = (level - 1) * WarehouseMapRenderer.LevelHeightMeters + 0.14;
-                        var zHigh = level * WarehouseMapRenderer.LevelHeightMeters + 0.14;
-                        var a = ToLocal(rx0, ry1, true, zLow);
-                        var b = ToLocal(rx1, ry1, true, zHigh);
-                        var c = ToLocal(rx1, ry1, true, zLow);
-                        var d = ToLocal(rx0, ry1, true, zHigh);
-                        bracePath.Append('M').Append(F(a.X)).Append(' ').Append(F(a.Y))
-                                 .Append('L').Append(F(b.X)).Append(' ').Append(F(b.Y))
-                                 .Append('M').Append(F(c.X)).Append(' ').Append(F(c.Y))
-                                 .Append('L').Append(F(d.X)).Append(' ').Append(F(d.Y));
+                        if (isTopHorizontal)
+                        {
+                            // Rak sisi atas (ungu): hanya tiang sudut kanan depan (rx1, ry1) — tiang sudut kiri sudah di backPostsPath
+                            var frBot = ToLocal(rx1, ry1, true, 0);
+                            var frTop = ToLocal(rx1, ry1, true, totalHeightZ);
+                            frontPostsPath.Append('M').Append(F(frBot.X)).Append(' ').Append(F(frBot.Y))
+                                          .Append('L').Append(F(frTop.X)).Append(' ').Append(F(frTop.Y));
+                        }
+                        else
+                        {
+                            // Rak sisi bawah (oranye): belakang di y = ry1 -> tiang tiap bay + rel atas belakang
+                            for (var b = 0; b <= bayCount; b++)
+                            {
+                                var px = rx0 + (b * bayStepX);
+                                var pBot = ToLocal(px, ry1, true, 0);
+                                var pTop = ToLocal(px, ry1, true, totalHeightZ);
+                                frontPostsPath.Append('M').Append(F(pBot.X)).Append(' ').Append(F(pBot.Y))
+                                              .Append('L').Append(F(pTop.X)).Append(' ').Append(F(pTop.Y));
+                            }
+                            frontPostsPath.Append('M').Append(F(tf01.X)).Append(' ').Append(F(tf01.Y))
+                                          .Append('L').Append(F(tf11.X)).Append(' ').Append(F(tf11.Y));
+                        }
+
+                        // Rel atas sisi KANAN (x = rx1) — rel atas kiri sudah di backPostsPath
+                        frontPostsPath.Append('M').Append(F(tf10.X)).Append(' ').Append(F(tf10.Y))
+                                      .Append('L').Append(F(tf11.X)).Append(' ').Append(F(tf11.Y));
+
+                        // Cross-bracing sisi KANAN (x = rx1, dari ry0 ke ry1)
+                        for (var level = 1; level <= levelCount; level++)
+                        {
+                            var zLow = (level - 1) * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                            var zHigh = level * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                            var a = ToLocal(rx1, ry0, true, zLow);
+                            var b = ToLocal(rx1, ry1, true, zHigh);
+                            var c = ToLocal(rx1, ry1, true, zLow);
+                            var d = ToLocal(rx1, ry0, true, zHigh);
+                            bracePath.Append('M').Append(F(a.X)).Append(' ').Append(F(a.Y))
+                                     .Append('L').Append(F(b.X)).Append(' ').Append(F(b.Y))
+                                     .Append('M').Append(F(c.X)).Append(' ').Append(F(c.Y))
+                                     .Append('L').Append(F(d.X)).Append(' ').Append(F(d.Y));
+                        }
+                    }
+                    else
+                    {
+                        // Rak vertikal: hanya rangka ujung paling depan (y = ry1); tiang & rel pembatas antar bay sudah digambar per-bay dalam urutan 3D
+                        var frPostBot = ToLocal(rx1, ry1, true, 0);
+                        var frPostTop = ToLocal(rx1, ry1, true, totalHeightZ);
+                        var flPostBot = ToLocal(rx0, ry1, true, 0);
+                        var flPostTop = ToLocal(rx0, ry1, true, totalHeightZ);
+                        frontPostsPath.Append('M').Append(F(frPostBot.X)).Append(' ').Append(F(frPostBot.Y))
+                                      .Append('L').Append(F(frPostTop.X)).Append(' ').Append(F(frPostTop.Y))
+                                      .Append('M').Append(F(flPostBot.X)).Append(' ').Append(F(flPostBot.Y))
+                                      .Append('L').Append(F(flPostTop.X)).Append(' ').Append(F(flPostTop.Y))
+                                      .Append('M').Append(F(tf01.X)).Append(' ').Append(F(tf01.Y))
+                                      .Append('L').Append(F(tf11.X)).Append(' ').Append(F(tf11.Y));
+
+                        for (var level = 1; level <= levelCount; level++)
+                        {
+                            var zLow = (level - 1) * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                            var zHigh = level * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                            var a = ToLocal(rx0, ry1, true, zLow);
+                            var b = ToLocal(rx1, ry1, true, zHigh);
+                            var c = ToLocal(rx1, ry1, true, zLow);
+                            var d = ToLocal(rx0, ry1, true, zHigh);
+                            bracePath.Append('M').Append(F(a.X)).Append(' ').Append(F(a.Y))
+                                     .Append('L').Append(F(b.X)).Append(' ').Append(F(b.Y))
+                                     .Append('M').Append(F(c.X)).Append(' ').Append(F(c.Y))
+                                     .Append('L').Append(F(d.X)).Append(' ').Append(F(d.Y));
+                        }
                     }
                 }
                 <path d="@bracePath.ToString()" fill="none" stroke="@braceColor" stroke-width="1" stroke-opacity="0.8" />
@@ -680,5 +939,22 @@
     }
 
     private static string F(double v) => WarehouseMapRenderer.Fmt(v);
+
+    private static bool HasMultiBayCrateCrossing(
+        RackDto rack,
+        bool hasOccupancyData,
+        List<(int Bay, int Level, int BaySpan, int LevelSpan, string Code)>? stopHighlights,
+        int leftBay,
+        int levelIdx)
+    {
+        if (hasOccupancyData && rack.OccupiedSlots!.Any(s =>
+                s.BayNumber <= leftBay && leftBay < s.BayNumber + Math.Max(1, s.BaySpan) - 1 &&
+                levelIdx >= s.LevelNumber && levelIdx < s.LevelNumber + Math.Max(1, s.LevelSpan)))
+            return true;
+
+        return stopHighlights?.Any(h =>
+            h.Bay <= leftBay && leftBay < h.Bay + Math.Max(1, h.BaySpan) - 1 &&
+            levelIdx >= h.Level && levelIdx < h.Level + Math.Max(1, h.LevelSpan)) == true;
+    }
 }
 
