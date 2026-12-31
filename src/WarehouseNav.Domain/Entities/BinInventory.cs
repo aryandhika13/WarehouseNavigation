@@ -23,4 +23,11 @@ public class BinInventory
         Quantity = quantity;
         UpdatedAt = DateTimeOffset.UtcNow;
     }
+
+    public void UpdateQuantity(int newQuantity)
+    {
+        if (newQuantity < 0) throw new ArgumentOutOfRangeException(nameof(newQuantity));
+        Quantity = newQuantity;
+        UpdatedAt = DateTimeOffset.UtcNow;
+    }
 }

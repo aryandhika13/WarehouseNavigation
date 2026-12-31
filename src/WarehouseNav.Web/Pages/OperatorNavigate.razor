@@ -179,9 +179,24 @@ else
                                 <div class="sku-result-info">
                                     <div class="sku-result-top">
                                         <span class="sku-code">@item.SkuCode</span>
-                                        <span class="sku-loc">@item.LocationCode</span>
+                                        <span class="sku-loc">@FormatItemLocation(item)</span>
                                     </div>
                                     <div class="sku-name" title="@item.SkuName">@item.SkuName</div>
+                                    <div class="sku-cap-row">
+                                        <span class="sku-cap-text">@item.UsedCapacity/@item.MaxCapacity unit</span>
+                                        @if (item.CapacityStatus == BinCapacityStatus.Full)
+                                        {
+                                            <span class="cap-badge is-full">Penuh</span>
+                                        }
+                                        else if (item.CapacityStatus == BinCapacityStatus.LowCapacity)
+                                        {
+                                            <span class="cap-badge is-low">Sisa @item.RemainingCapacity</span>
+                                        }
+                                    </div>
+                                    @if (item.CapacityStatus == BinCapacityStatus.LowCapacity && !string.IsNullOrWhiteSpace(item.CapacityMessage))
+                                    {
+                                        <div class="sku-cap-alert">@item.CapacityMessage</div>
+                                    }
                                 </div>
                                 <div class="sku-result-actions">
                                     <button class="btn-chip-ghost" @onclick="() => AddToPicklist(item)">+</button>
@@ -244,7 +259,7 @@ else
                             <div class="picklist-item">
                                 <span class="picklist-num">@index</span>
                                 <div class="picklist-item-body">
-                                    <div class="picklist-loc">@item.LocationCode</div>
+                                    <div class="picklist-loc">@FormatItemLocation(item)</div>
                                     <div class="picklist-sub">@item.SkuCode@(zoneLabel is not null ? $" · {zoneLabel}" : "")</div>
                                 </div>
                                 <button class="picklist-remove" @onclick="() => RemoveFromPicklistAsync(item)" title="Hapus">×</button>
@@ -332,55 +347,105 @@ else
                 var primaryItem = _selectedSlotItems.FirstOrDefault();
 
                 <div class="map-location-card">
-                    <div class="loc-card-top">
-                        <div>
-                            <div class="loc-card-code">@loc.LocationCode</div>
+                    <div class="loc-card-section loc-card-top">
+                        <div class="loc-header-left">
+                            <div class="loc-code-row">
+                                <span class="loc-zone-dot" style="background:@loc.ZoneColor;"></span>
+                                <span class="loc-card-code">@loc.LocationCode</span>
+                            </div>
                             <div class="loc-card-zone">@loc.ZoneLabel</div>
                         </div>
-                        <div class="loc-card-top-right">
-                            <button class="loc-detail-link" @onclick="() => _showLocationDetail = !_showLocationDetail">
-                                @(_showLocationDetail ? "Tutup" : "Detail →")
-                            </button>
-                            <button class="alert-banner-close" @onclick="ClearHitInfo" title="Tutup">×</button>
-                        </div>
+                        <button class="loc-close-btn" @onclick="ClearHitInfo" title="Tutup">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                                <line x1="18" y1="6" x2="6" y2="18" />
+                                <line x1="6" y1="6" x2="18" y2="18" />
+                            </svg>
+                        </button>
                     </div>
 
-                    @if (_showLocationDetail)
+                    @if (loc.LevelCount > 1)
                     {
-                        <div class="loc-card-coords">
-                            <span>Rak <strong>@loc.RackCode</strong> · Bay @loc.Bay · L@loc.Level</span>
-                            <span>(@loc.PosX.ToString("0.#")m, @loc.PosY.ToString("0.#")m)</span>
+                        <div class="loc-card-section loc-level-picker">
+                            <span class="loc-level-label">Pilih Lantai</span>
+                            <div class="loc-level-pills">
+                                @for (var lv = 1; lv <= loc.LevelCount; lv++)
+                                {
+                                    var targetLevel = lv;
+                                    var hasStock = loc.OccupiedLevelsInBay.Contains(targetLevel);
+                                    var isActiveLevel = loc.Level == targetLevel;
+                                    <button class="loc-level-pill @(isActiveLevel ? "is-active" : null) @(hasStock ? "has-stock" : null)"
+                                            @onclick="() => SwitchSelectedLevelAsync(targetLevel)"
+                                            title="@(hasStock ? $"Lantai {targetLevel} (Ada stok)" : $"Lantai {targetLevel} (Kosong)")">
+                                        @if (hasStock)
+                                        {
+                                            <span class="loc-level-dot"></span>
+                                        }
+                                        <span>@($"L{targetLevel}")</span>
+                                    </button>
+                                }
+                            </div>
                         </div>
                     }
-
-                    <div class="loc-card-divider"></div>
 
                     @if (_loadingSelectedItems)
                     {
-                        <div class="loc-card-loading">Memuat isi box...</div>
+                        <div class="loc-card-section">
+                            <div class="loc-card-loading">Memuat isi box...</div>
+                        </div>
                     }
                     else if (primaryItem is not null)
                     {
-                        <div class="loc-box-content">
-                            <div class="loc-box-sku-row">
-                                <span class="loc-box-sku-code">@primaryItem.SkuCode</span>
-                                <span class="loc-box-stock">Stok: @primaryItem.Quantity</span>
+                        <div class="loc-card-section loc-badge-section">
+                            <div class="loc-badge-row">
+                                <span class="loc-multi-badge">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+                                        <path d="m3.3 7 8.7 5 8.7-5" />
+                                        <path d="M12 22V12" />
+                                    </svg>
+                                    <span>@_selectedSlotItems.Count jenis item di box ini</span>
+                                </span>
+                                <span class="sku-cap-text">@primaryItem.UsedCapacity/@primaryItem.MaxCapacity unit</span>
                             </div>
-                            <div class="loc-box-sku-name" title="@primaryItem.SkuName">@primaryItem.SkuName</div>
+                            @if (primaryItem.CapacityStatus == BinCapacityStatus.Full)
+                            {
+                                <div class="loc-cap-banner is-full">Penuh · @(primaryItem.CapacityMessage ?? $"{primaryItem.UsedCapacity}/{primaryItem.MaxCapacity} unit")</div>
+                            }
+                            else if (primaryItem.CapacityStatus == BinCapacityStatus.LowCapacity && !string.IsNullOrWhiteSpace(primaryItem.CapacityMessage))
+                            {
+                                <div class="loc-cap-banner is-low">@primaryItem.CapacityMessage</div>
+                            }
                         </div>
 
-                        <div class="loc-box-actions">
-                            <button class="loc-btn-picklist" @onclick="() => AddToPicklist(primaryItem)">
-                                + Picklist
-                            </button>
-                            <button class="loc-btn-route" @onclick="() => NavigateSingleAsync(primaryItem)">
-                                Rute ke Sini
-                            </button>
+                        <div class="loc-card-section loc-items-section">
+                            <div class="loc-box-items-scroll">
+                                @foreach (var item in _selectedSlotItems)
+                                {
+                                    <div class="loc-sku-card">
+                                        <div class="loc-sku-card-left">
+                                            <div class="loc-box-sku-code">@item.SkuCode</div>
+                                            <div class="loc-box-sku-name" title="@item.SkuName">@item.SkuName</div>
+                                        </div>
+                                        <span class="loc-stock-badge">Stok: @item.Quantity @item.Unit</span>
+                                    </div>
+                                }
+                            </div>
+
+                            <div class="loc-box-actions">
+                                <button class="loc-btn-picklist" @onclick="() => AddToPicklist(primaryItem)">
+                                    + Picklist
+                                </button>
+                                <button class="loc-btn-route" @onclick="() => NavigateSingleAsync(primaryItem)">
+                                    Rute ke Sini
+                                </button>
+                            </div>
                         </div>
                     }
                     else
                     {
-                        <div class="loc-card-empty">Slot ini belum memiliki data SKU.</div>
+                        <div class="loc-card-section">
+                            <div class="loc-card-empty">Slot ini belum memiliki data SKU.</div>
+                        </div>
                     }
                 </div>
             }
@@ -443,7 +508,7 @@ else
                             <span class="turn-step-label">Tujuan @(Math.Min(stepIdx + 1, Math.Max(1, navRoute.Stops.Count))) dari @Math.Max(1, navRoute.Stops.Count)</span>
                             @if (primaryStop is not null)
                             {
-                                <span class="turn-loc-code">@primaryStop.LocationCode</span>
+                                <span class="turn-loc-code">@FormatStopLocation(primaryStop)</span>
                             }
                         </div>
                         <div class="turn-banner-text">
@@ -488,7 +553,6 @@ else
     private SelectedLocationInfo? _selectedLocation;
     private List<InventorySearchResultDto> _selectedSlotItems = [];
     private bool _loadingSelectedItems;
-    private bool _showLocationDetail;
     private string _hubStatus = "Connecting...";
 
     private sealed record SelectedLocationInfo(
@@ -496,6 +560,8 @@ else
         string RackCode,
         int Bay,
         int Level,
+        int LevelCount,
+        HashSet<int> OccupiedLevelsInBay,
         string LocationCode,
         string ZoneLabel,
         string ZoneColor,
@@ -806,49 +872,30 @@ else
         if (hit.Type == MapHitType.Rack && hit.RackId.HasValue)
         {
             var clickedRack = _renderState.Map?.Racks.FirstOrDefault(r => r.Id == hit.RackId.Value);
-            var defaultSlot = clickedRack?.OccupiedSlots?.FirstOrDefault();
+            if (clickedRack is null) return;
+
+            var defaultSlot = clickedRack.OccupiedSlots?.FirstOrDefault();
             var bay = hit.Bay ?? defaultSlot?.BayNumber ?? 1;
-            var level = hit.Level ?? defaultSlot?.LevelNumber ?? 1;
+
+            // Cari level yang terisi khusus di bay yang diklik (penting untuk mode 2D)
+            var occupiedInBay = clickedRack.OccupiedSlots?
+                .Where(s => s.BayNumber == bay)
+                .Select(s => s.LevelNumber)
+                .OrderBy(l => l)
+                .ToList() ?? [];
+
+            var level = hit.Level ?? (occupiedInBay.Count > 0 ? occupiedInBay[0] : 1);
 
             // Toggle pull-out jika user mengklik slot yang sama lagi
-            if (_renderState.SelectedRackId == hit.RackId.Value &&
+            if (_renderState.SelectedRackId == clickedRack.Id &&
                 _renderState.SelectedBay == bay &&
-                _renderState.SelectedLevel == level)
+                (!_renderState.IsIsometric || _renderState.SelectedLevel == level))
             {
                 ClearHitInfo();
                 return;
             }
 
-            _renderState.SelectedRackId = hit.RackId;
-            _renderState.SelectedBay = bay;
-            _renderState.SelectedLevel = level;
-            _renderState.SelectedEdgeId = null;
-            _renderState.SelectedNodeId = null;
-
-            var rack = _renderState.Map?.Racks.FirstOrDefault(r => r.Id == hit.RackId.Value);
-            if (rack is not null)
-            {
-                var locationCode = $"{rack.Code}-B{bay:D2}-L{level}";
-                var zone = _renderState.Map?.Zones.FirstOrDefault(z => z.Id == rack.ZoneId);
-                var zoneLabel = zone is not null ? $"{zone.Code} · {zone.Name}" : "Gudang";
-                var zoneColor = !string.IsNullOrWhiteSpace(zone?.ColorHex) ? zone.ColorHex : "#38bdf8";
-
-                _selectedEdgeInfo = null;
-                _selectedLocation = new SelectedLocationInfo(
-                    rack.Id, rack.Code, bay, level, locationCode, zoneLabel, zoneColor, rack.PosX, rack.PosY);
-
-                _selectedSlotItems = [];
-                _loadingSelectedItems = true;
-                _canvasRef?.Refresh();
-                StateHasChanged();
-
-                // Ambil hanya SKU yang benar-benar ada di slot yang diklik (exact match LocationCode)
-                _selectedSlotItems = (await Api.SearchInventoryAsync(_warehouseId, locationCode))
-                    .Where(x => string.Equals(x.LocationCode, locationCode, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-
-                _loadingSelectedItems = false;
-            }
+            await SelectSlotAsync(clickedRack, bay, level);
         }
         else if (hit.Type == MapHitType.Edge && hit.EdgeId.HasValue)
         {
@@ -893,13 +940,91 @@ else
         }
     }
 
+    private async Task SwitchSelectedLevelAsync(int level)
+    {
+        if (_selectedLocation is null) return;
+        var rack = _renderState.Map?.Racks.FirstOrDefault(r => r.Id == _selectedLocation.RackId);
+        if (rack is null) return;
+        await SelectSlotAsync(rack, _selectedLocation.Bay, level);
+    }
+
+    private async Task SelectSlotAsync(RackDto rack, int bay, int level)
+    {
+        // Jika slot yang diklik termasuk bagian dari multi-slot bin, arahkan ke anchor bin-nya
+        var coveringSlot = rack.OccupiedSlots?.FirstOrDefault(s =>
+            bay >= s.BayNumber && bay < s.BayNumber + Math.Max(1, s.BaySpan) &&
+            level >= s.LevelNumber && level < s.LevelNumber + Math.Max(1, s.LevelSpan));
+
+        var anchorBay = coveringSlot?.BayNumber ?? bay;
+        var anchorLevel = coveringSlot?.LevelNumber ?? level;
+        var baySpan = Math.Max(1, coveringSlot?.BaySpan ?? 1);
+        var levelSpan = Math.Max(1, coveringSlot?.LevelSpan ?? 1);
+
+        _renderState.SelectedRackId = rack.Id;
+        _renderState.SelectedBay = anchorBay;
+        _renderState.SelectedLevel = anchorLevel;
+        _renderState.SelectedEdgeId = null;
+        _renderState.SelectedNodeId = null;
+
+        var exactLocationCode = $"{rack.Code}-B{anchorBay:D2}-L{anchorLevel}";
+        var displayCode = (baySpan > 1 || levelSpan > 1)
+            ? FormatSpanLocation(rack.Code, anchorBay, anchorLevel, baySpan, levelSpan)
+            : exactLocationCode;
+
+        var zone = _renderState.Map?.Zones.FirstOrDefault(z => z.Id == rack.ZoneId);
+        var zoneLabel = zone is not null ? $"{zone.Code} · {zone.Name}" : "Gudang";
+        var zoneColor = !string.IsNullOrWhiteSpace(zone?.ColorHex) ? zone.ColorHex : "#38bdf8";
+        var occupiedLevels = rack.OccupiedSlots?
+            .Where(s => anchorBay >= s.BayNumber && anchorBay < s.BayNumber + Math.Max(1, s.BaySpan))
+            .SelectMany(s => Enumerable.Range(s.LevelNumber, Math.Max(1, s.LevelSpan)))
+            .ToHashSet() ?? [];
+
+        _selectedEdgeInfo = null;
+        _selectedLocation = new SelectedLocationInfo(
+            rack.Id, rack.Code, anchorBay, anchorLevel, Math.Max(1, rack.LevelCount), occupiedLevels,
+            displayCode, zoneLabel, zoneColor, rack.PosX, rack.PosY);
+
+        _selectedSlotItems = [];
+        _loadingSelectedItems = true;
+        _canvasRef?.Refresh();
+        StateHasChanged();
+
+        _selectedSlotItems = (await Api.SearchInventoryAsync(_warehouseId, exactLocationCode))
+            .Where(x => string.Equals(x.LocationCode, exactLocationCode, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        _loadingSelectedItems = false;
+    }
+
+    private static string FormatItemLocation(InventorySearchResultDto item) =>
+        item.BaySpan <= 1 && item.LevelSpan <= 1
+            ? item.LocationCode
+            : FormatSpanLocation(item.RackCode, item.BayNumber, item.LevelNumber, item.BaySpan, item.LevelSpan);
+
+    private static string FormatStopLocation(RouteStopDto stop)
+    {
+        if (stop.BaySpan <= 1 && stop.LevelSpan <= 1)
+            return stop.LocationCode;
+
+        var dash = stop.LocationCode.IndexOf('-');
+        var rackCode = dash > 0 ? stop.LocationCode[..dash] : stop.LocationCode;
+        var bay = stop.BayNumber > 0 ? stop.BayNumber : WarehouseMapRenderer.ExtractBayNumber(stop.LocationCode);
+        return FormatSpanLocation(rackCode, bay, stop.LevelNumber, stop.BaySpan, stop.LevelSpan);
+    }
+
+    private static string FormatSpanLocation(string rackCode, int bay, int level, int baySpan, int levelSpan)
+    {
+        var bayPart = baySpan > 1 ? $"B{bay:D2}–B{bay + baySpan - 1:D2}" : $"B{bay:D2}";
+        var levelPart = levelSpan > 1 ? $"L{level}–L{level + levelSpan - 1}" : $"L{level}";
+        return $"{rackCode} ({bayPart} · {levelPart})";
+    }
+
     private void ClearHitInfo()
     {
         _selectedEdgeInfo = null;
         _selectedLocation = null;
         _selectedSlotItems = [];
         _loadingSelectedItems = false;
-        _showLocationDetail = false;
         _renderState.SelectedRackId = null;
         _renderState.SelectedBay = null;
         _renderState.SelectedLevel = null;

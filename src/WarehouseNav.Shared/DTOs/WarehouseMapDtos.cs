@@ -21,7 +21,9 @@ public sealed record ZoneDto(
 
 public sealed record OccupiedSlotDto(
     int BayNumber,
-    int LevelNumber);
+    int LevelNumber,
+    int BaySpan = 1,
+    int LevelSpan = 1);
 
 public sealed record RackDto(
     Guid Id,
@@ -77,6 +79,19 @@ public sealed record UpdateLayoutRequestDto(
     IReadOnlyList<NavNodeDto> Nodes,
     IReadOnlyList<NavEdgeDto> Edges);
 
+public sealed record AdjustBinStockRequestDto(
+    Guid SkuItemId,
+    int QuantityDelta);
+
+public sealed record BinCapacityInfoDto(
+    Guid StorageBinId,
+    string LocationCode,
+    int MaxCapacity,
+    int UsedCapacity,
+    int RemainingCapacity,
+    BinCapacityStatus Status,
+    string? CapacityMessage);
+
 public sealed record InventorySearchResultDto(
     Guid SkuItemId,
     string SkuCode,
@@ -90,4 +105,11 @@ public sealed record InventorySearchResultDto(
     int BayNumber,
     int LevelNumber,
     Guid AccessNodeId,
-    int Quantity);
+    int Quantity,
+    int BaySpan = 1,
+    int LevelSpan = 1,
+    int MaxCapacity = 100,
+    int UsedCapacity = 0,
+    int RemainingCapacity = 100,
+    BinCapacityStatus CapacityStatus = BinCapacityStatus.Available,
+    string? CapacityMessage = null);

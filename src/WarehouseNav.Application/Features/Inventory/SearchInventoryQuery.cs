@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using WarehouseNav.Application.Common.Interfaces;
 using WarehouseNav.Shared.DTOs;
+using WarehouseNav.Shared.Enums;
 
 namespace WarehouseNav.Application.Features.Inventory;
 
@@ -25,7 +26,7 @@ public sealed class SearchInventoryQueryHandler(IWarehouseNavDbContext db)
     {
         var term = request.Query.Trim().ToLowerInvariant();
 
-        return await db.BinInventories
+        var rows = await db.BinInventories
             .AsNoTracking()
             .Where(bi => bi.StorageBin != null &&
                          bi.StorageBin.IsActive &&
@@ -38,20 +39,66 @@ public sealed class SearchInventoryQueryHandler(IWarehouseNavDbContext db)
             .OrderBy(bi => bi.SkuItem!.SkuCode)
             .ThenBy(bi => bi.StorageBin!.LocationCode)
             .Take(50)
-            .Select(bi => new InventorySearchResultDto(
-                bi.SkuItem!.Id,
+            .Select(bi => new
+            {
+                SkuItemId = bi.SkuItem!.Id,
                 bi.SkuItem.SkuCode,
-                bi.SkuItem.Name,
+                SkuName = bi.SkuItem.Name,
                 bi.SkuItem.Category,
                 bi.SkuItem.Unit,
-                bi.StorageBin!.Id,
+                StorageBinId = bi.StorageBin!.Id,
                 bi.StorageBin.LocationCode,
-                bi.StorageBin.Rack!.Id,
-                bi.StorageBin.Rack.Code,
+                RackId = bi.StorageBin.Rack!.Id,
+                RackCode = bi.StorageBin.Rack.Code,
                 bi.StorageBin.BayNumber,
                 bi.StorageBin.LevelNumber,
                 bi.StorageBin.Rack.AccessNodeId,
-                bi.Quantity))
+                bi.Quantity,
+                bi.StorageBin.BaySpan,
+                bi.StorageBin.LevelSpan,
+                bi.StorageBin.MaxCapacity,
+                bi.StorageBin.LowCapacityThresholdPercent,
+                UsedCapacity = bi.StorageBin.Inventories.Sum(x => x.Quantity)
+            })
             .ToListAsync(ct);
+
+        return rows.Select(r =>
+        {
+            var remaining = Math.Max(0, r.MaxCapacity - r.UsedCapacity);
+            var status = remaining == 0
+                ? BinCapacityStatus.Full
+                : (remaining * 100.0 / r.MaxCapacity) <= r.LowCapacityThresholdPercent
+                    ? BinCapacityStatus.LowCapacity
+                    : BinCapacityStatus.Available;
+
+            var message = status switch
+            {
+                BinCapacityStatus.Full => $"Bin penuh ({r.UsedCapacity}/{r.MaxCapacity} unit)",
+                BinCapacityStatus.LowCapacity => $"Kapasitas hampir penuh: tersisa {remaining} dari {r.MaxCapacity} unit",
+                _ => null
+            };
+
+            return new InventorySearchResultDto(
+                r.SkuItemId,
+                r.SkuCode,
+                r.SkuName,
+                r.Category,
+                r.Unit,
+                r.StorageBinId,
+                r.LocationCode,
+                r.RackId,
+                r.RackCode,
+                r.BayNumber,
+                r.LevelNumber,
+                r.AccessNodeId,
+                r.Quantity,
+                r.BaySpan,
+                r.LevelSpan,
+                r.MaxCapacity,
+                r.UsedCapacity,
+                remaining,
+                status,
+                message);
+        }).ToList();
     }
-}
+}

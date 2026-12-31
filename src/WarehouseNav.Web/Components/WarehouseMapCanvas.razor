@@ -136,8 +136,8 @@
 
                 var anchor = GetRackTopAnchor(rack, iso);
                 var label = isTarget
-                    ? string.Join(", ", stopHighlights!.Select(h => h.Code))
-                    : $"{rack.Code}-B{(State.SelectedBay ?? 1):D2}-L{(State.SelectedLevel ?? 1)}";
+                    ? string.Join(", ", stopHighlights!.Select(h => FormatSpanLabel(rack.Code, h.Bay, h.Level, h.BaySpan, h.LevelSpan, h.Code)))
+                    : FormatSelectedSpanLabel(rack, State.SelectedBay ?? 1, State.SelectedLevel ?? 1);
 
                 var pillW = Math.Max(78f, (label.Length * 6.8f) + 22f);
                 var pillX = anchor.X - (pillW * 0.5f);
@@ -162,7 +162,7 @@
                     zoneMap.TryGetValue(hoveredRack.ZoneId, out var zone);
                     var anchor = GetRackTopAnchor(hoveredRack, iso);
                     var titleText = _hoveredBay.HasValue && _hoveredLevel.HasValue
-                        ? $"{hoveredRack.Code}-B{_hoveredBay.Value:D2}-L{_hoveredLevel.Value}"
+                        ? FormatSelectedSpanLabel(hoveredRack, _hoveredBay.Value, _hoveredLevel.Value)
                         : _hoveredBay.HasValue
                             ? $"{hoveredRack.Code}-B{_hoveredBay.Value:D2}"
                             : $"Rak {hoveredRack.Code}";
@@ -311,23 +311,47 @@
         _hoveredLevel = null;
     }
 
-    private Dictionary<Guid, List<(int Bay, int Level, string Code)>> BuildHighlightsByRack()
+    private Dictionary<Guid, List<(int Bay, int Level, int BaySpan, int LevelSpan, string Code)>> BuildHighlightsByRack()
     {
-        var dict = new Dictionary<Guid, List<(int Bay, int Level, string Code)>>();
+        var dict = new Dictionary<Guid, List<(int Bay, int Level, int BaySpan, int LevelSpan, string Code)>>();
         if (State.ActiveRoute is null) return dict;
 
         foreach (var stop in State.ActiveRoute.Stops)
         {
-            var bay = WarehouseMapRenderer.ExtractBayNumber(stop.LocationCode);
+            var bay = stop.BayNumber > 0 ? stop.BayNumber : WarehouseMapRenderer.ExtractBayNumber(stop.LocationCode);
+            var baySpan = Math.Max(1, stop.BaySpan);
+            var levelSpan = Math.Max(1, stop.LevelSpan);
             if (!dict.TryGetValue(stop.RackId, out var list))
             {
                 list = [];
                 dict[stop.RackId] = list;
             }
-            list.Add((bay, stop.LevelNumber, stop.LocationCode));
+            list.Add((bay, stop.LevelNumber, baySpan, levelSpan, stop.LocationCode));
         }
 
         return dict;
+    }
+
+    private static string FormatSpanLabel(string rackCode, int bay, int level, int baySpan, int levelSpan, string fallbackCode)
+    {
+        if (baySpan <= 1 && levelSpan <= 1)
+            return fallbackCode;
+
+        var bayPart = baySpan > 1 ? $"B{bay:D2}–B{bay + baySpan - 1:D2}" : $"B{bay:D2}";
+        var levelPart = levelSpan > 1 ? $"L{level}–L{level + levelSpan - 1}" : $"L{level}";
+        return $"{rackCode} ({bayPart} · {levelPart})";
+    }
+
+    private static string FormatSelectedSpanLabel(RackDto rack, int bay, int level)
+    {
+        var slot = rack.OccupiedSlots?.FirstOrDefault(s =>
+            bay >= s.BayNumber && bay < s.BayNumber + Math.Max(1, s.BaySpan) &&
+            level >= s.LevelNumber && level < s.LevelNumber + Math.Max(1, s.LevelSpan));
+
+        if (slot is null || (slot.BaySpan <= 1 && slot.LevelSpan <= 1))
+            return $"{rack.Code}-B{bay:D2}-L{level}";
+
+        return FormatSpanLabel(rack.Code, slot.BayNumber, slot.LevelNumber, slot.BaySpan, slot.LevelSpan, $"{rack.Code}-B{slot.BayNumber:D2}-L{slot.LevelNumber}");
     }
 
     private static string ResolveRackZoneColor(ZoneDto? zone, string rackCode)

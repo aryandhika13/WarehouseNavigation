@@ -117,14 +117,29 @@ public sealed class StorageBinConfiguration : IEntityTypeConfiguration<StorageBi
 {
     public void Configure(EntityTypeBuilder<StorageBin> b)
     {
-        b.ToTable("storage_bins");
+        b.ToTable("storage_bins", t =>
+        {
+            t.HasCheckConstraint("ck_storage_bins_bay_span_positive", "bay_span > 0");
+            t.HasCheckConstraint("ck_storage_bins_level_span_positive", "level_span > 0");
+            t.HasCheckConstraint("ck_storage_bins_max_capacity_positive", "max_capacity > 0");
+            t.HasCheckConstraint("ck_storage_bins_low_capacity_threshold_range", "low_capacity_threshold_percent >= 1 AND low_capacity_threshold_percent <= 99");
+        });
         b.HasKey(x => x.Id);
         b.Property(x => x.Id).HasColumnName("id");
         b.Property(x => x.RackId).HasColumnName("rack_id");
         b.Property(x => x.LocationCode).HasColumnName("location_code").HasMaxLength(32).IsRequired();
         b.Property(x => x.BayNumber).HasColumnName("bay_number");
         b.Property(x => x.LevelNumber).HasColumnName("level_number");
+        b.Property(x => x.BaySpan).HasColumnName("bay_span").HasDefaultValue(1).IsRequired();
+        b.Property(x => x.LevelSpan).HasColumnName("level_span").HasDefaultValue(1).IsRequired();
+        b.Property(x => x.MaxCapacity).HasColumnName("max_capacity").HasDefaultValue(100).IsRequired();
+        b.Property(x => x.LowCapacityThresholdPercent).HasColumnName("low_capacity_threshold_percent").HasDefaultValue(20).IsRequired();
         b.Property(x => x.IsActive).HasColumnName("is_active");
+        b.Ignore(x => x.EndBayNumber);
+        b.Ignore(x => x.EndLevelNumber);
+        b.Ignore(x => x.UsedCapacity);
+        b.Ignore(x => x.RemainingCapacity);
+        b.Ignore(x => x.CapacityStatus);
         b.HasIndex(x => x.LocationCode).IsUnique();
         b.HasIndex(x => new { x.RackId, x.BayNumber, x.LevelNumber }).IsUnique();
         b.HasOne(x => x.Rack).WithMany(r => r.StorageBins).HasForeignKey(x => x.RackId).OnDelete(DeleteBehavior.Cascade);

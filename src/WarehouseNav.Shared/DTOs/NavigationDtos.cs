@@ -20,7 +20,10 @@ public sealed record RouteStopDto(
     Guid BinId,
     string LocationCode,
     Guid RackId,
-    int LevelNumber);
+    int LevelNumber,
+    int BayNumber = 1,
+    int BaySpan = 1,
+    int LevelSpan = 1);
 
 public sealed record RouteResponseDto(
     double TotalDistanceMeters,

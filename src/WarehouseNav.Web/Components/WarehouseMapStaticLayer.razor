@@ -189,56 +189,77 @@
                 @for (var b = 1; b <= bayCount; b++)
                 {
                     var bayIdx = b;
+                    var coveringSlot = hasOccupancyData
+                        ? rack.OccupiedSlots!.FirstOrDefault(s => bayIdx >= s.BayNumber && bayIdx < s.BayNumber + Math.Max(1, s.BaySpan))
+                        : null;
+                    var coveringStop = stopHighlights?.FirstOrDefault(h => bayIdx >= h.Bay && bayIdx < h.Bay + Math.Max(1, h.BaySpan));
+
+                    var isBayTarget = coveringStop is not null;
+                    var isBayOccupied = !hasOccupancyData || coveringSlot is not null || isBayTarget;
+
+                    // Jika bay ini bagian lanjutan dari bin multi-slot (bukan anchor), lewati gambar ulang kotaknya
+                    var isSecondaryBay = (coveringSlot is not null && bayIdx > coveringSlot.BayNumber)
+                        || (coveringSlot is null && coveringStop is not null && bayIdx > coveringStop.Value.Bay);
+
+                    var spanBays = coveringSlot is not null
+                        ? Math.Clamp(coveringSlot.BaySpan, 1, bayCount - bayIdx + 1)
+                        : coveringStop is not null
+                            ? Math.Clamp(coveringStop.Value.BaySpan, 1, bayCount - bayIdx + 1)
+                            : 1;
+
                     var bLeft = isHorizontal ? ToLocal(rack.PosX + ((b - 1) * bayStepX), rack.PosY, false).X : tl.X;
-                    var bRight = isHorizontal ? ToLocal(rack.PosX + (b * bayStepX), rack.PosY, false).X : br.X;
+                    var bRight = isHorizontal ? ToLocal(rack.PosX + ((b - 1 + spanBays) * bayStepX), rack.PosY, false).X : br.X;
                     var bTop = isHorizontal ? tl.Y : ToLocal(rack.PosX, rack.PosY + ((b - 1) * bayStepY), false).Y;
-                    var bBot = isHorizontal ? br.Y : ToLocal(rack.PosX, rack.PosY + (b * bayStepY), false).Y;
+                    var bBot = isHorizontal ? br.Y : ToLocal(rack.PosX, rack.PosY + ((b - 1 + spanBays) * bayStepY), false).Y;
+                    var singleRight = isHorizontal ? ToLocal(rack.PosX + (b * bayStepX), rack.PosY, false).X : br.X;
+                    var singleBot = isHorizontal ? br.Y : ToLocal(rack.PosX, rack.PosY + (b * bayStepY), false).Y;
                     var bw = Math.Max(2f, bRight - bLeft);
                     var bh = Math.Max(2f, bBot - bTop);
-                    var padX = Math.Min(3.5f, bw * 0.14f);
-                    var padY = Math.Min(3f, bh * 0.15f);
-                    var isBayTarget = stopHighlights?.Any(s => s.Bay == bayIdx) == true;
-                    var isBayOccupied = !hasOccupancyData
-                        || rack.OccupiedSlots!.Any(s => s.BayNumber == bayIdx)
-                        || isBayTarget;
-                    var isBayPulledOut = isBayOccupied && isSelected && (SelectedBay ?? 1) == bayIdx;
+                    var padX = Math.Min(3.5f, bw * 0.12f);
+                    var padY = Math.Min(3f, bh * 0.12f);
+
+                    var selBay = SelectedBay ?? 1;
+                    var isBayPulledOut = isBayOccupied && isSelected && selBay >= bayIdx && selBay < bayIdx + spanBays;
                     var crateFill = isBayPulledOut ? "#38bdf8" : isBayTarget ? "#22d3ee" : isInvalid ? "#b91c1c" : AdjustHex(baseColor, -0.08);
                     var pullDist2d = BaseScale * 0.75f;
                     var pull2dX = isHorizontal ? 0f : pullDist2d;
                     var pull2dY = isHorizontal ? (rack.PosY < map.HeightMeters * 0.5 ? pullDist2d : -pullDist2d) : 0f;
 
-                    <g @onpointerenter="() => OnSlotHover.InvokeAsync((currentRack.Id, bayIdx, null))">
-                        <rect x="@F(bLeft + 1)" y="@F(bTop + 1)"
-                              width="@F(Math.Max(1f, bw - 2))" height="@F(Math.Max(1f, bh - 2))"
-                              fill="transparent" />
+                    @if (!isSecondaryBay)
+                    {
+                        <g @onpointerenter="() => OnSlotHover.InvokeAsync((currentRack.Id, bayIdx, null))">
+                            <rect x="@F(bLeft + 1)" y="@F(bTop + 1)"
+                                  width="@F(Math.Max(1f, bw - 2))" height="@F(Math.Max(1f, bh - 2))"
+                                  fill="transparent" />
 
-                        @if (isBayOccupied)
-                        {
-                            <g class="rack-slot-drawer @(isBayPulledOut ? "is-pulled-out" : null)"
-                               style="@(isBayPulledOut ? $"transform: translate({F(pull2dX)}px, {F(pull2dY)}px);" : null)">
-                                <rect x="@F(bLeft + padX * 0.6)" y="@F(bTop + padY * 0.6)"
-                                      width="@F(Math.Max(1f, bw - padX * 1.2))" height="@F(Math.Max(1f, bh - padY * 1.2))"
-                                      rx="2" fill="#78350f" />
-                                <rect x="@F(bLeft + padX)" y="@F(bTop + padY)"
-                                      width="@F(Math.Max(1f, bw - padX * 2))" height="@F(Math.Max(1f, bh - padY * 2))"
-                                      rx="2" fill="@crateFill"
-                                      stroke="@(isBayPulledOut ? "#e0f2fe" : "rgba(11,14,20,0.65)")"
-                                      stroke-width="@(isBayPulledOut ? "1.6" : "0.9")" />
-                                <line x1="@F(bLeft + padX + 2)" y1="@F(bTop + bh * 0.5)" x2="@F(bRight - padX - 2)" y2="@F(bTop + bh * 0.5)"
-                                      stroke="rgba(255,255,255,0.28)" stroke-width="0.9" />
-                            </g>
-                        }
-                    </g>
+                            @if (isBayOccupied)
+                            {
+                                <g class="rack-slot-drawer @(isBayPulledOut ? "is-pulled-out" : null)"
+                                   style="@(isBayPulledOut ? $"transform: translate({F(pull2dX)}px, {F(pull2dY)}px);" : null)">
+                                    <rect x="@F(bLeft + padX * 0.6)" y="@F(bTop + padY * 0.6)"
+                                          width="@F(Math.Max(1f, bw - padX * 1.2))" height="@F(Math.Max(1f, bh - padY * 1.2))"
+                                          rx="2" fill="#78350f" />
+                                    <rect x="@F(bLeft + padX)" y="@F(bTop + padY)"
+                                          width="@F(Math.Max(1f, bw - padX * 2))" height="@F(Math.Max(1f, bh - padY * 2))"
+                                          rx="2" fill="@crateFill"
+                                          stroke="@(isBayPulledOut ? "#e0f2fe" : "rgba(11,14,20,0.65)")"
+                                          stroke-width="@(isBayPulledOut ? "1.6" : "0.9")" />
+                                    <line x1="@F(bLeft + padX + 2)" y1="@F(bTop + bh * 0.5)" x2="@F(bRight - padX - 2)" y2="@F(bTop + bh * 0.5)"
+                                          stroke="rgba(255,255,255,0.28)" stroke-width="0.9" />
+                                </g>
+                            }
+                        </g>
+                    }
 
-                    @if (b < bayCount)
+                    @if (b < bayCount && !(coveringSlot is not null && b < coveringSlot.BayNumber + coveringSlot.BaySpan - 1))
                     {
                         @if (isHorizontal)
                         {
-                            <line x1="@F(bRight)" y1="@F(tl.Y)" x2="@F(bRight)" y2="@F(br.Y)" stroke="#475569" stroke-width="1.6" />
+                            <line x1="@F(singleRight)" y1="@F(tl.Y)" x2="@F(singleRight)" y2="@F(br.Y)" stroke="#475569" stroke-width="1.6" />
                         }
                         else
                         {
-                            <line x1="@F(tl.X)" y1="@F(bBot)" x2="@F(br.X)" y2="@F(bBot)" stroke="#475569" stroke-width="1.6" />
+                            <line x1="@F(tl.X)" y1="@F(singleBot)" x2="@F(br.X)" y2="@F(singleBot)" stroke="#475569" stroke-width="1.6" />
                         }
                     }
                 }
@@ -295,142 +316,203 @@
                 }
                 <path d="@backPostsPath.ToString()" fill="none" stroke="@postColor" stroke-width="1.5" stroke-opacity="0.8" />
 
-                <!-- Shelf Levels -->
+                <!-- Shelf Levels (Exact 3D Isometric Painter Order: keyed by endLevel -> endBay -> deck before crate) -->
                 @for (var level = 1; level <= levelCount; level++)
                 {
                     var levelIdx = level;
                     var shelfZ = (level - 1) * WarehouseMapRenderer.LevelHeightMeters + 0.14;
-                    var palletTopZ = shelfZ + 0.14;
-                    var crateTopZ = shelfZ + (WarehouseMapRenderer.LevelHeightMeters * 0.72);
 
                     var bl0 = ToLocal(rx0, ry0, true, shelfZ);
                     var bl1 = isHorizontal ? ToLocal(rx1, ry0, true, shelfZ) : ToLocal(rx0, ry1, true, shelfZ);
                     <line x1="@F(bl0.X)" y1="@F(bl0.Y)" x2="@F(bl1.X)" y2="@F(bl1.Y)"
                           stroke="@beamColor" stroke-width="1.4" stroke-opacity="0.6" />
 
+                    <!-- Single back-to-front bay loop per level: draws bay's deck, then any crate ending at (endBay == bay, endLevel == level) -->
                     @for (var bay = 1; bay <= bayCount; bay++)
                     {
                         var bayIdx = bay;
-                        var bx0 = isHorizontal ? rx0 + ((bay - 1) * bayStepX) : rx0;
-                        var bx1 = isHorizontal ? rx0 + (bay * bayStepX) : rx1;
-                        var by0 = isHorizontal ? ry0 : ry0 + ((bay - 1) * bayStepY);
-                        var by1 = isHorizontal ? ry1 : ry0 + (bay * bayStepY);
+                        var coveringSlot = hasOccupancyData
+                            ? rack.OccupiedSlots!.FirstOrDefault(s =>
+                                bayIdx >= s.BayNumber && bayIdx < s.BayNumber + Math.Max(1, s.BaySpan) &&
+                                levelIdx >= s.LevelNumber && levelIdx < s.LevelNumber + Math.Max(1, s.LevelSpan))
+                            : null;
+                        var coveringStop = stopHighlights?.FirstOrDefault(h =>
+                            bayIdx >= h.Bay && bayIdx < h.Bay + Math.Max(1, h.BaySpan) &&
+                            levelIdx >= h.Level && levelIdx < h.Level + Math.Max(1, h.LevelSpan));
 
-                        var isSlotTarget = stopHighlights?.Any(h => h.Bay == bayIdx && h.Level == levelIdx) == true;
-                        var isSlotOccupied = !hasOccupancyData
-                            || rack.OccupiedSlots!.Any(s => s.BayNumber == bayIdx && s.LevelNumber == levelIdx)
-                            || isSlotTarget;
+                        var isInteriorUpperLevel = (coveringSlot is not null && levelIdx > coveringSlot.LevelNumber)
+                            || (coveringSlot is null && coveringStop is not null && levelIdx > coveringStop.Value.Level);
+
+                        var isSlotTarget = coveringStop is not null;
+                        var isSlotOccupied = !hasOccupancyData || coveringSlot is not null || isSlotTarget;
+                        var anchorBay = coveringSlot?.BayNumber ?? coveringStop?.Bay ?? bayIdx;
+                        var anchorLevel = coveringSlot?.LevelNumber ?? coveringStop?.Level ?? levelIdx;
+                        var spanBays = coveringSlot is not null
+                            ? Math.Clamp(coveringSlot.BaySpan, 1, bayCount - anchorBay + 1)
+                            : coveringStop is not null
+                                ? Math.Clamp(coveringStop.Value.BaySpan, 1, bayCount - anchorBay + 1)
+                                : 1;
+                        var spanLevels = coveringSlot is not null
+                            ? Math.Clamp(coveringSlot.LevelSpan, 1, levelCount - anchorLevel + 1)
+                            : coveringStop is not null
+                                ? Math.Clamp(coveringStop.Value.LevelSpan, 1, levelCount - anchorLevel + 1)
+                                : 1;
+
+                        var selBay = SelectedBay ?? 1;
+                        var selLevel = SelectedLevel ?? 1;
                         var isSlotPulledOut = isSlotOccupied
                             && isSelected
-                            && (SelectedBay ?? 1) == bayIdx
-                            && (SelectedLevel ?? 1) == levelIdx;
+                            && selBay >= anchorBay && selBay < anchorBay + spanBays
+                            && selLevel >= anchorLevel && selLevel < anchorLevel + spanLevels;
 
-                        var pullOrigin = ToLocal(bx1, by1, true, shelfZ);
-                        var pullTarget = isHorizontal
-                            ? ToLocal(bx1, by1 + (ry0 < map.HeightMeters * 0.5 ? 0.85 : -0.85), true, shelfZ)
-                            : ToLocal(bx1 + 0.85, by1, true, shelfZ);
-                        var pullDx = pullTarget.X - pullOrigin.X;
-                        var pullDy = pullTarget.Y - pullOrigin.Y;
+                        @if (!isInteriorUpperLevel)
+                        {
+                            var bx0 = isHorizontal ? rx0 + ((bay - 1) * bayStepX) : rx0;
+                            var bx1 = isHorizontal ? rx0 + (bay * bayStepX) : rx1;
+                            var by0 = isHorizontal ? ry0 : ry0 + ((bay - 1) * bayStepY);
+                            var by1 = isHorizontal ? ry1 : ry0 + (bay * bayStepY);
 
-                        var deckBottomZ = Math.Max(0.02, shelfZ - 0.08);
-                        var d00 = ToLocal(bx0 + 0.04, by0 + 0.04, true, shelfZ);
-                        var d10 = ToLocal(bx1 - 0.04, by0 + 0.04, true, shelfZ);
-                        var d11 = ToLocal(bx1 - 0.04, by1 - 0.04, true, shelfZ);
-                        var d01 = ToLocal(bx0 + 0.04, by1 - 0.04, true, shelfZ);
-                        var db10 = ToLocal(bx1 - 0.04, by0 + 0.04, true, deckBottomZ);
-                        var db11 = ToLocal(bx1 - 0.04, by1 - 0.04, true, deckBottomZ);
-                        var db01 = ToLocal(bx0 + 0.04, by1 - 0.04, true, deckBottomZ);
+                            var deckBottomZ = Math.Max(0.02, shelfZ - 0.08);
+                            var d00 = ToLocal(bx0 + 0.04, by0 + 0.04, true, shelfZ);
+                            var d10 = ToLocal(bx1 - 0.04, by0 + 0.04, true, shelfZ);
+                            var d11 = ToLocal(bx1 - 0.04, by1 - 0.04, true, shelfZ);
+                            var d01 = ToLocal(bx0 + 0.04, by1 - 0.04, true, shelfZ);
+                            var db10 = ToLocal(bx1 - 0.04, by0 + 0.04, true, deckBottomZ);
+                            var db11 = ToLocal(bx1 - 0.04, by1 - 0.04, true, deckBottomZ);
+                            var db01 = ToLocal(bx0 + 0.04, by1 - 0.04, true, deckBottomZ);
 
-                        var deckTopFill = isSlotPulledOut ? "#155e75"
-                            : isSlotTarget ? "#164e63"
-                            : "#273244";
-                        var deckStroke = isSlotPulledOut ? "#38bdf8"
-                            : isSlotTarget ? "#67e8f9"
-                            : "#475569";
+                            var deckTopFill = isSlotPulledOut ? "#155e75"
+                                : isSlotTarget ? "#164e63"
+                                : "#273244";
+                            var deckStroke = isSlotPulledOut ? "#38bdf8"
+                                : isSlotTarget ? "#67e8f9"
+                                : "#475569";
 
-                        <g @onpointerenter="() => OnSlotHover.InvokeAsync((currentRack.Id, bayIdx, levelIdx))">
-                            <!-- Solid Opaque 3D Shelf Deck -->
-                            <polygon points="@WarehouseMapRenderer.PointsAttr(d01, d11, db11, db01)" fill="#1b2433" />
-                            <polygon points="@WarehouseMapRenderer.PointsAttr(d10, d11, db11, db10)" fill="#131a26" />
-                            <polygon points="@WarehouseMapRenderer.PointsAttr(d00, d10, d11, d01)"
-                                     fill="@deckTopFill" stroke="@deckStroke"
-                                     stroke-width="@(isSlotPulledOut ? "1.1" : "0.75")" />
+                            <g @onpointerenter="() => OnSlotHover.InvokeAsync((currentRack.Id, anchorBay, anchorLevel))">
+                                <polygon points="@WarehouseMapRenderer.PointsAttr(d01, d11, db11, db01)" fill="#1b2433" />
+                                <polygon points="@WarehouseMapRenderer.PointsAttr(d10, d11, db11, db10)" fill="#131a26" />
+                                <polygon points="@WarehouseMapRenderer.PointsAttr(d00, d10, d11, d01)"
+                                         fill="@deckTopFill" stroke="@deckStroke"
+                                         stroke-width="@(isSlotPulledOut ? "1.1" : "0.75")" />
+                            </g>
+                        }
 
-                            @if (isSlotOccupied)
+                        var endBay = anchorBay + spanBays - 1;
+                        var endLevel = anchorLevel + spanLevels - 1;
+                        @if (isSlotOccupied && bayIdx == endBay && levelIdx == endLevel)
+                        {
+                            var baseShelfZ = (anchorLevel - 1) * WarehouseMapRenderer.LevelHeightMeters + 0.14;
+                            var basePalletTopZ = baseShelfZ + 0.14;
+                            var mergedCrateTopZ = baseShelfZ + (spanLevels * WarehouseMapRenderer.LevelHeightMeters) - 0.34;
+
+                            var spanBx0 = isHorizontal ? rx0 + ((anchorBay - 1) * bayStepX) : rx0;
+                            var spanBx1 = isHorizontal ? rx0 + ((anchorBay - 1 + spanBays) * bayStepX) : rx1;
+                            var spanBy0 = isHorizontal ? ry0 : ry0 + ((anchorBay - 1) * bayStepY);
+                            var spanBy1 = isHorizontal ? ry1 : ry0 + ((anchorBay - 1 + spanBays) * bayStepY);
+
+                            var pullOrigin = ToLocal(spanBx1, spanBy1, true, baseShelfZ);
+                            var pullTarget = isHorizontal
+                                ? ToLocal(spanBx1, spanBy1 + (ry0 < map.HeightMeters * 0.5 ? 0.85 : -0.85), true, baseShelfZ)
+                                : ToLocal(spanBx1 + 0.85, spanBy1, true, baseShelfZ);
+                            var pullDx = pullTarget.X - pullOrigin.X;
+                            var pullDy = pullTarget.Y - pullOrigin.Y;
+
+                            var padX = Math.Min(0.20, (spanBx1 - spanBx0) * 0.08);
+                            var padY = Math.Min(0.20, (spanBy1 - spanBy0) * 0.08);
+                            var cx0 = spanBx0 + padX;
+                            var cx1 = spanBx1 - padX;
+                            var cy0 = spanBy0 + padY;
+                            var cy1 = spanBy1 - padY;
+
+                            var pb10 = ToLocal(cx1, cy0, true, baseShelfZ);
+                            var pb11 = ToLocal(cx1, cy1, true, baseShelfZ);
+                            var pb01 = ToLocal(cx0, cy1, true, baseShelfZ);
+                            var pt00 = ToLocal(cx0, cy0, true, basePalletTopZ);
+                            var pt10 = ToLocal(cx1, cy0, true, basePalletTopZ);
+                            var pt11 = ToLocal(cx1, cy1, true, basePalletTopZ);
+                            var pt01 = ToLocal(cx0, cy1, true, basePalletTopZ);
+
+                            var ct00 = ToLocal(cx0 + 0.04, cy0 + 0.04, true, mergedCrateTopZ);
+                            var ct10 = ToLocal(cx1 - 0.04, cy0 + 0.04, true, mergedCrateTopZ);
+                            var ct11 = ToLocal(cx1 - 0.04, cy1 - 0.04, true, mergedCrateTopZ);
+                            var ct01 = ToLocal(cx0 + 0.04, cy1 - 0.04, true, mergedCrateTopZ);
+
+                            var cb10 = ToLocal(cx1 - 0.04, cy0 + 0.04, true, basePalletTopZ);
+                            var cb11 = ToLocal(cx1 - 0.04, cy1 - 0.04, true, basePalletTopZ);
+                            var cb01 = ToLocal(cx0 + 0.04, cy1 - 0.04, true, basePalletTopZ);
+
+                            string topCol, leftCol, rightCol;
+                            if (isSlotPulledOut)
                             {
-                                var padX = Math.Min(0.22, (bx1 - bx0) * 0.14);
-                                var padY = Math.Min(0.24, (by1 - by0) * 0.14);
-                                var cx0 = bx0 + padX;
-                                var cx1 = bx1 - padX;
-                                var cy0 = by0 + padY;
-                                var cy1 = by1 - padY;
-
-                                var pb10 = ToLocal(cx1, cy0, true, shelfZ);
-                                var pb11 = ToLocal(cx1, cy1, true, shelfZ);
-                                var pb01 = ToLocal(cx0, cy1, true, shelfZ);
-                                var pt00 = ToLocal(cx0, cy0, true, palletTopZ);
-                                var pt10 = ToLocal(cx1, cy0, true, palletTopZ);
-                                var pt11 = ToLocal(cx1, cy1, true, palletTopZ);
-                                var pt01 = ToLocal(cx0, cy1, true, palletTopZ);
-
-                                var ct00 = ToLocal(cx0 + 0.04, cy0 + 0.04, true, crateTopZ);
-                                var ct10 = ToLocal(cx1 - 0.04, cy0 + 0.04, true, crateTopZ);
-                                var ct11 = ToLocal(cx1 - 0.04, cy1 - 0.04, true, crateTopZ);
-                                var ct01 = ToLocal(cx0 + 0.04, cy1 - 0.04, true, crateTopZ);
-
-                                var cb10 = ToLocal(cx1 - 0.04, cy0 + 0.04, true, palletTopZ);
-                                var cb11 = ToLocal(cx1 - 0.04, cy1 - 0.04, true, palletTopZ);
-                                var cb01 = ToLocal(cx0 + 0.04, cy1 - 0.04, true, palletTopZ);
-
-                                string topCol, leftCol, rightCol;
-                                if (isSlotPulledOut)
-                                {
-                                    topCol = "#7dd3fc"; leftCol = "#38bdf8"; rightCol = "#0284c7";
-                                }
-                                else if (isSlotTarget)
-                                {
-                                    topCol = "#67e8f9"; leftCol = "#22d3ee"; rightCol = "#0891b2";
-                                }
-                                else if (isInvalid)
-                                {
-                                    topCol = "#f87171"; leftCol = "#dc2626"; rightCol = "#991b1b";
-                                }
-                                else
-                                {
-                                    var lift = (level - 1) * 0.035;
-                                    topCol = AdjustHex(zoneTop, lift);
-                                    leftCol = AdjustHex(zoneLeft, lift);
-                                    rightCol = AdjustHex(zoneRight, lift);
-                                }
-
-                                var crateStroke = isSlotPulledOut ? "#f0f9ff" : isSlotTarget ? "#ecfeff" : "rgba(11,14,20,0.55)";
-                                var crateStrokeW = isSlotPulledOut ? "1.6" : isSlotTarget ? "1.3" : "0.75";
-
-                                var tapeA = ToLocal((cx0 + cx1) * 0.5, cy0 + 0.06, true, crateTopZ);
-                                var tapeB = ToLocal((cx0 + cx1) * 0.5, cy1 - 0.06, true, crateTopZ);
-
-                                <g class="rack-slot-drawer @(isSlotPulledOut ? "is-pulled-out" : null)"
-                                   style="@(isSlotPulledOut ? $"transform: translate({F(pullDx)}px, {F(pullDy)}px);" : null)">
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(pt01, pt11, pb11, pb01)" fill="#92400e" />
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(pt10, pt11, pb11, pb10)" fill="#78350f" />
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(pt00, pt10, pt11, pt01)" fill="#b45309" />
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(ct01, ct11, cb11, cb01)" fill="@leftCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(ct10, ct11, cb11, cb10)" fill="@rightCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
-                                    <polygon points="@WarehouseMapRenderer.PointsAttr(ct00, ct10, ct11, ct01)" fill="@topCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
-                                    <line x1="@F(tapeA.X)" y1="@F(tapeA.Y)" x2="@F(tapeB.X)" y2="@F(tapeB.Y)"
-                                          stroke="rgba(255,255,255,0.32)" stroke-width="1.1" />
-                                </g>
+                                topCol = "#7dd3fc"; leftCol = "#38bdf8"; rightCol = "#0284c7";
                             }
-                        </g>
+                            else if (isSlotTarget)
+                            {
+                                topCol = "#67e8f9"; leftCol = "#22d3ee"; rightCol = "#0891b2";
+                            }
+                            else if (isInvalid)
+                            {
+                                topCol = "#f87171"; leftCol = "#dc2626"; rightCol = "#991b1b";
+                            }
+                            else
+                            {
+                                var lift = (anchorLevel - 1) * 0.035;
+                                topCol = AdjustHex(zoneTop, lift);
+                                leftCol = AdjustHex(zoneLeft, lift);
+                                rightCol = AdjustHex(zoneRight, lift);
+                            }
+
+                            var crateStroke = isSlotPulledOut ? "#f0f9ff" : isSlotTarget ? "#ecfeff" : "rgba(11,14,20,0.55)";
+                            var crateStrokeW = isSlotPulledOut ? "1.6" : isSlotTarget ? "1.3" : "0.75";
+
+                            var tapeA = ToLocal((cx0 + cx1) * 0.5, cy0 + 0.06, true, mergedCrateTopZ);
+                            var tapeB = ToLocal((cx0 + cx1) * 0.5, cy1 - 0.06, true, mergedCrateTopZ);
+
+                            <g class="rack-slot-drawer @(isSlotPulledOut ? "is-pulled-out" : null)"
+                               style="@(isSlotPulledOut ? $"transform: translate({F(pullDx)}px, {F(pullDy)}px);" : null)"
+                               @onpointerenter="() => OnSlotHover.InvokeAsync((currentRack.Id, anchorBay, anchorLevel))">
+                                <polygon points="@WarehouseMapRenderer.PointsAttr(pt01, pt11, pb11, pb01)" fill="#92400e" />
+                                <polygon points="@WarehouseMapRenderer.PointsAttr(pt10, pt11, pb11, pb10)" fill="#78350f" />
+                                <polygon points="@WarehouseMapRenderer.PointsAttr(pt00, pt10, pt11, pt01)" fill="#b45309" />
+                                <polygon points="@WarehouseMapRenderer.PointsAttr(ct01, ct11, cb11, cb01)" fill="@leftCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
+                                <polygon points="@WarehouseMapRenderer.PointsAttr(ct10, ct11, cb11, cb10)" fill="@rightCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
+                                <polygon points="@WarehouseMapRenderer.PointsAttr(ct00, ct10, ct11, ct01)" fill="@topCol" stroke="@crateStroke" stroke-width="@crateStrokeW" />
+                                <line x1="@F(tapeA.X)" y1="@F(tapeA.Y)" x2="@F(tapeB.X)" y2="@F(tapeB.Y)"
+                                      stroke="rgba(255,255,255,0.32)" stroke-width="1.1" />
+                            </g>
+                        }
                     }
 
-                    var fl0 = ToLocal(rx1, ry0, true, shelfZ);
-                    var fl1 = ToLocal(rx1, ry1, true, shelfZ);
-                    var fe0 = ToLocal(rx0, ry1, true, shelfZ);
-                    <line x1="@F(fl0.X)" y1="@F(fl0.Y)" x2="@F(fl1.X)" y2="@F(fl1.Y)"
-                          stroke="@(isHorizontal ? postColor : beamColor)" stroke-width="@(isHorizontal ? "1.5" : "2.1")" stroke-linecap="round" />
-                    <line x1="@F(fe0.X)" y1="@F(fe0.Y)" x2="@F(fl1.X)" y2="@F(fl1.Y)"
-                          stroke="@(isHorizontal ? beamColor : postColor)" stroke-width="@(isHorizontal ? "2.1" : "1.5")" stroke-linecap="round" />
+                    <!-- Front Horizontal Load Beams per bay (skip beam segment if a tall multi-level crate spans through this level) -->
+                    @for (var bay = 1; bay <= bayCount; bay++)
+                    {
+                        var bayIdx = bay;
+                        var hasTallCratePassingThrough = hasOccupancyData && rack.OccupiedSlots!.Any(s =>
+                            bayIdx >= s.BayNumber && bayIdx < s.BayNumber + Math.Max(1, s.BaySpan) &&
+                            levelIdx > s.LevelNumber && levelIdx < s.LevelNumber + Math.Max(1, s.LevelSpan));
+                        if (hasTallCratePassingThrough)
+                            continue;
+
+                        if (isHorizontal)
+                        {
+                            var b0 = ToLocal(rx0 + ((bay - 1) * bayStepX), ry1, true, shelfZ);
+                            var b1 = ToLocal(rx0 + (bay * bayStepX), ry1, true, shelfZ);
+                            <line x1="@F(b0.X)" y1="@F(b0.Y)" x2="@F(b1.X)" y2="@F(b1.Y)"
+                                  stroke="@beamColor" stroke-width="2.1" stroke-linecap="round" />
+                        }
+                        else
+                        {
+                            var b0 = ToLocal(rx1, ry0 + ((bay - 1) * bayStepY), true, shelfZ);
+                            var b1 = ToLocal(rx1, ry0 + (bay * bayStepY), true, shelfZ);
+                            <line x1="@F(b0.X)" y1="@F(b0.Y)" x2="@F(b1.X)" y2="@F(b1.Y)"
+                                  stroke="@beamColor" stroke-width="2.1" stroke-linecap="round" />
+                        }
+                    }
+
+                    var endSide0 = isHorizontal ? ToLocal(rx1, ry0, true, shelfZ) : ToLocal(rx0, ry1, true, shelfZ);
+                    var endSide1 = ToLocal(rx1, ry1, true, shelfZ);
+                    <line x1="@F(endSide0.X)" y1="@F(endSide0.Y)" x2="@F(endSide1.X)" y2="@F(endSide1.Y)"
+                          stroke="@postColor" stroke-width="1.5" stroke-linecap="round" />
                 }
 
                 <!-- Front Uprights + Top Rails + Diagonal Cross-Bracing (combined into 2 <path>s!) -->
@@ -499,7 +581,7 @@
     [Parameter] public Guid? SelectedNodeId { get; set; }
     [Parameter] public HashSet<Guid> InvalidNodeIds { get; set; } = [];
     [Parameter] public HashSet<Guid> InvalidRackIds { get; set; } = [];
-    [Parameter] public Dictionary<Guid, List<(int Bay, int Level, string Code)>> HighlightsByRack { get; set; } = [];
+    [Parameter] public Dictionary<Guid, List<(int Bay, int Level, int BaySpan, int LevelSpan, string Code)>> HighlightsByRack { get; set; } = [];
     [Parameter] public int RenderVersion { get; set; }
 
     [Parameter] public EventCallback<(Guid RackId, int? Bay, int? Level)> OnSlotHover { get; set; }

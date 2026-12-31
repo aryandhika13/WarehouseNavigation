@@ -90,11 +90,15 @@ public sealed class UpdateWarehouseLayoutCommandHandler(
 
             var bayCount = Math.Max(1, r.BayCount);
             var levelCount = Math.Max(1, r.LevelCount);
+            var coveredCells = new HashSet<(int Bay, int Level)>();
 
             for (var bay = 1; bay <= bayCount; bay++)
             {
                 for (var level = 1; level <= levelCount; level++)
                 {
+                    if (coveredCells.Contains((bay, level)))
+                        continue;
+
                     var locCode = LocationCode.Create(r.Code, bay, level);
                     if (!usedLocationCodes.Add(locCode.Value))
                         continue;
@@ -111,10 +115,23 @@ public sealed class UpdateWarehouseLayoutCommandHandler(
                         prevBin = matchedByCode;
                     }
 
+                    var baySpan = prevBin is not null
+                        ? Math.Clamp(prevBin.BaySpan, 1, bayCount - bay + 1)
+                        : 1;
+                    var levelSpan = prevBin is not null
+                        ? Math.Clamp(prevBin.LevelSpan, 1, levelCount - level + 1)
+                        : 1;
+
                     var binId = prevBin?.Id ?? Guid.NewGuid();
                     restoredBinIds.Add(binId);
 
-                    var newBin = new StorageBin(binId, r.Id, locCode, prevBin?.IsActive ?? true);
+                    for (var b = bay; b < bay + baySpan; b++)
+                        for (var l = level; l < level + levelSpan; l++)
+                            coveredCells.Add((b, l));
+
+                    var maxCapacity = prevBin?.MaxCapacity ?? 100;
+                    var lowThreshold = prevBin?.LowCapacityThresholdPercent ?? 20;
+                    var newBin = new StorageBin(binId, r.Id, locCode, prevBin?.IsActive ?? true, baySpan, levelSpan, maxCapacity, lowThreshold);
                     db.StorageBins.Add(newBin);
 
                     if (prevBin is not null)

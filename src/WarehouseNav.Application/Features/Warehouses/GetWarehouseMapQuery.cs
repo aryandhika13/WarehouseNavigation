@@ -32,7 +32,14 @@ public sealed class GetWarehouseMapQueryHandler(IWarehouseNavDbContext db)
                          bi.StorageBin.IsActive &&
                          bi.StorageBin.Rack != null &&
                          bi.StorageBin.Rack.WarehouseId == wh.Id)
-            .Select(bi => new { bi.StorageBin!.RackId, bi.StorageBin.BayNumber, bi.StorageBin.LevelNumber })
+            .Select(bi => new
+            {
+                bi.StorageBin!.RackId,
+                bi.StorageBin.BayNumber,
+                bi.StorageBin.LevelNumber,
+                bi.StorageBin.BaySpan,
+                bi.StorageBin.LevelSpan
+            })
             .Distinct()
             .ToListAsync(ct);
 
@@ -41,7 +48,7 @@ public sealed class GetWarehouseMapQueryHandler(IWarehouseNavDbContext db)
             .ToDictionary(
                 g => g.Key,
                 g => (IReadOnlyList<OccupiedSlotDto>)g
-                    .Select(x => new OccupiedSlotDto(x.BayNumber, x.LevelNumber))
+                    .Select(x => new OccupiedSlotDto(x.BayNumber, x.LevelNumber, x.BaySpan, x.LevelSpan))
                     .ToList());
 
         var rawRacks = await db.Racks

@@ -17,4 +17,9 @@ public interface IWarehouseNavDbContext
     DbSet<AppUser> AppUsers { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    Task<TResult> ExecuteInBinLockTransactionAsync<TResult>(
+        Guid storageBinId,
+        Func<CancellationToken, Task<TResult>> action,
+        CancellationToken cancellationToken = default);
 }

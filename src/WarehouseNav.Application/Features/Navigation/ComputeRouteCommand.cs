@@ -49,7 +49,10 @@ public sealed class ComputeRouteCommandHandler(
                 b.LocationCode,
                 b.RackId,
                 b.LevelNumber,
-                b.Rack!.AccessNodeId))
+                b.Rack!.AccessNodeId,
+                b.BayNumber,
+                b.BaySpan,
+                b.LevelSpan))
             .ToListAsync(ct);
 
         if (bins.Count != distinctBinIds.Count)

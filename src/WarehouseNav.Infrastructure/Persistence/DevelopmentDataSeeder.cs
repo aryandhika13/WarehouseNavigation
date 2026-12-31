@@ -28,15 +28,21 @@ public static class DevelopmentDataSeeder
         ("SKU-2001", "Pallet Plastik 120x100 Heavy","Bulk",        "PCS", 16.0, "B01-B01-L1", 35),
         ("SKU-2002", "Motor Listrik 3-Phase 5HP",   "Machinery",   "UNIT",38.0, "B02-B02-L1", 12),
         ("SKU-2003", "Kabel NYY 4x16mm Roll 100m",  "Electrical",  "ROLL",62.0, "B03-B01-L2", 18),
-        ("SKU-2004", "Panel MCB Distribution 12G",  "Electrical",  "UNIT",14.5, "B04-B03-L3", 25)
+        ("SKU-2004", "Panel MCB Distribution 12G",  "Electrical",  "UNIT",14.5, "B04-B03-L3", 25),
+        ("SKU-2005", "Pipa Baja Seamless 3\" Bundle","Plumbing",   "PALLET",140.0,"B02-B01-L3", 6),
+        ("SKU-2006", "Tabung Silinder Nitrogen Tall","Industrial", "UNIT", 88.0, "B03-B02-L2", 10)
     ];
 
     public static async Task SeedAsync(WarehouseNavDbContext db, IPasswordHasher passwordHasher, CancellationToken ct = default)
     {
+        await EnsureMultiSlotSchemaOnPostgresAsync(db, ct);
+
         if (await db.Warehouses.AnyAsync(ct))
         {
             await EnsureMissingBinsAndInventoriesAsync(db, ct);
             await SeedSecondWarehouseIfMissingAsync(db, ct);
+            await EnsureMultiSlotSampleBinsAsync(db, ct);
+            await EnsureSampleBinCapacitiesAsync(db, ct);
             return;
         }
 
@@ -143,7 +149,20 @@ public static class DevelopmentDataSeeder
             {
                 for (var level = 1; level <= 3; level++)
                 {
-                    var bin = new StorageBin(Guid.NewGuid(), rack.Id, LocationCode.Create(rd.Code, bay, level));
+                    // Multi-slot 1 (WH-JKT-01): B01-B01-L1 memakai 2 bay (B01..B02, L1)
+                    if (rd.Code == "B01" && bay == 2 && level == 1)
+                        continue;
+                    // Multi-slot 2 (WH-JKT-01): B02-B01-L3 memakai 2 bay di lantai 3 (B01..B02, L3)
+                    if (rd.Code == "B02" && bay == 2 && level == 3)
+                        continue;
+                    // Multi-slot 3 (WH-JKT-01): B03-B02-L2 memakai 2 lantai vertikal (B02, L2..L3)
+                    if (rd.Code == "B03" && bay == 2 && level == 3)
+                        continue;
+
+                    var baySpan = (rd.Code == "B01" && bay == 1 && level == 1) ||
+                                  (rd.Code == "B02" && bay == 1 && level == 3) ? 2 : 1;
+                    var levelSpan = (rd.Code == "B03" && bay == 2 && level == 2) ? 2 : 1;
+                    var bin = new StorageBin(Guid.NewGuid(), rack.Id, LocationCode.Create(rd.Code, bay, level), isActive: true, baySpan: baySpan, levelSpan: levelSpan);
                     allBins.Add(bin);
                     db.StorageBins.Add(bin);
                 }
@@ -171,12 +190,16 @@ public static class DevelopmentDataSeeder
         await db.SaveChangesAsync(ct);
 
         await SeedSecondWarehouseIfMissingAsync(db, ct);
+        await EnsureSampleBinCapacitiesAsync(db, ct);
     }
 
     private static async Task SeedSecondWarehouseIfMissingAsync(WarehouseNavDbContext db, CancellationToken ct)
     {
         if (await db.Warehouses.AnyAsync(w => w.Id == SecondWarehouseId, ct))
+        {
+            await EnsureMultiSkuSampleBinAsync(db, ct);
             return;
+        }
 
         // 1. Warehouse 2 (56m x 34m, grid 1m) dengan rak di sisi atas, tengah, dan bawah
         var wh = new Warehouse(SecondWarehouseId, "WH-SBY-02", "Gudang Distribusi Surabaya", 56, 34, 1.0);
@@ -320,7 +343,34 @@ public static class DevelopmentDataSeeder
             {
                 for (var level = 1; level <= 3; level++)
                 {
-                    var bin = new StorageBin(Guid.NewGuid(), rack.Id, LocationCode.Create(rd.Code, bay, level));
+                    // Multi-slot horizontal (2 bay di L1): S01-B01-L1 -> B01..B02, L1
+                    if (rd.Code == "S01" && bay == 2 && level == 1)
+                        continue;
+                    // Multi-slot horizontal (2 bay di L3): S02-B03-L3 -> B03..B04, L3
+                    if (rd.Code == "S02" && bay == 4 && level == 3)
+                        continue;
+                    // Multi-slot 2D (2 bay x 2 level): S04-B01-L1 -> B01..B02, L1..L2
+                    if (rd.Code == "S04" && ((bay == 2 && level == 1) || (bay is 1 or 2 && level == 2)))
+                        continue;
+                    // Multi-slot lebar (3 bay di L3): N03-B01-L3 -> B01..B03, L3
+                    if (rd.Code == "N03" && bay is 2 or 3 && level == 3)
+                        continue;
+                    // Multi-slot vertikal antar lantai (L2..L3): C06-B04-L2 -> B04, L2..L3
+                    if (rd.Code == "C06" && bay == 4 && level == 3)
+                        continue;
+                    // Multi-slot vertikal antar lantai (L1..L2): C08-B02-L1 -> B02, L1..L2
+                    if (rd.Code == "C08" && bay == 2 && level == 2)
+                        continue;
+
+                    var baySpan = (rd.Code == "N03" && bay == 1 && level == 3) ? 3
+                        : (rd.Code is "S01" or "S04" && bay == 1 && level == 1) ||
+                          (rd.Code == "S02" && bay == 3 && level == 3) ? 2 : 1;
+
+                    var levelSpan = (rd.Code == "S04" && bay == 1 && level == 1) ||
+                                    (rd.Code == "C06" && bay == 4 && level == 2) ||
+                                    (rd.Code == "C08" && bay == 2 && level == 1) ? 2 : 1;
+
+                    var bin = new StorageBin(Guid.NewGuid(), rack.Id, LocationCode.Create(rd.Code, bay, level), isActive: true, baySpan: baySpan, levelSpan: levelSpan);
                     allBins.Add(bin);
                     db.StorageBins.Add(bin);
                 }
@@ -353,7 +403,13 @@ public static class DevelopmentDataSeeder
             ("SKU-3021", "Kawat Las RB-26 3.2mm 20kg",   "Welding",    "BOX",  20.0),
             ("SKU-3022", "Gerinda Tangan 4 Inch Bosch",  "Tools",      "UNIT", 2.3),
             ("SKU-3023", "Kunci Torsi Digital 200Nm",    "Tools",      "SET",  3.1),
-            ("SKU-3024", "Drum Plastik Kimia 200L",      "Bulk",       "PCS",  10.5)
+            ("SKU-3024", "Drum Plastik Kimia 200L",      "Bulk",       "PCS",  10.5),
+            ("SKU-3025", "Kompresor Screw 15HP Oversized","Machinery", "PALLET", 185.0),
+            ("SKU-3026", "Panel Switchgear 20kV Tall",   "Electrical", "PALLET", 240.0),
+            ("SKU-3027", "Rail Crane I-Beam 6m Long",    "Structural", "BUNDLE", 310.0),
+            ("SKU-3028", "Rak Server Cabinet 42U Tall",  "IT-Infra",   "UNIT",   125.0),
+            ("SKU-3029", "Tangki Kompresor Vertikal 500L","Machinery", "UNIT",   165.0),
+            ("SKU-3030", "Conveyor Roller Frame 4m",     "Equipment",  "SET",    115.0)
         };
 
         var skuByCode = await db.SkuItems
@@ -371,10 +427,11 @@ public static class DevelopmentDataSeeder
 
         var placements = new (string Location, string SkuCode, int Qty)[]
         {
-            // Sisi Atas (Zona Utara: N01..N05)
-            ("N01-B01-L1", "SKU-3001", 14), ("N01-B02-L1", "SKU-3002", 85), ("N01-B04-L2", "SKU-3003", 40),
+            // Sisi Atas (Zona Utara: N01..N05) — N01-B01-L1 sengaja diisi 4 jenis SKU/unit berbeda
+            ("N01-B01-L1", "SKU-3001", 14), ("N01-B01-L1", "SKU-3002", 45), ("N01-B01-L1", "SKU-3011", 8), ("N01-B01-L1", "SKU-3013", 30),
+            ("N01-B02-L1", "SKU-3002", 85), ("N01-B04-L2", "SKU-3003", 40),
             ("N02-B01-L1", "SKU-3004", 160), ("N02-B03-L2", "SKU-3005", 22), ("N02-B04-L3", "SKU-3006", 15),
-            ("N03-B01-L1", "SKU-3007", 95), ("N03-B02-L2", "SKU-3008", 48), ("N03-B03-L1", "SKU-3009", 8),
+            ("N03-B01-L1", "SKU-3007", 95), ("N03-B02-L2", "SKU-3008", 48), ("N03-B03-L1", "SKU-3009", 8), ("N03-B01-L3", "SKU-3027", 5),
             ("N04-B01-L1", "SKU-3010", 30), ("N04-B02-L2", "SKU-3011", 26), ("N04-B04-L3", "SKU-3012", 19),
             ("N05-B01-L1", "SKU-3013", 110), ("N05-B03-L2", "SKU-3021", 34), ("N05-B04-L1", "SKU-3022", 28),
 
@@ -384,15 +441,15 @@ public static class DevelopmentDataSeeder
             ("C03-B01-L1", "SKU-1007", 180), ("C03-B02-L1", "SKU-3014", 64),  ("C03-B03-L2", "SKU-3015", 130),
             ("C04-B01-L1", "SKU-3016", 75),  ("C04-B02-L2", "SKU-1008", 105), ("C04-B04-L1", "SKU-1009", 120),
             ("C05-B01-L1", "SKU-1010", 95),  ("C05-B03-L2", "SKU-1011", 155), ("C05-B04-L3", "SKU-1012", 80),
-            ("C06-B01-L1", "SKU-3017", 60),  ("C06-B02-L2", "SKU-3018", 42),  ("C06-B03-L1", "SKU-3019", 210),
+            ("C06-B01-L1", "SKU-3017", 60),  ("C06-B02-L2", "SKU-3018", 42),  ("C06-B03-L1", "SKU-3019", 210), ("C06-B04-L2", "SKU-3028", 4),
             ("C07-B01-L1", "SKU-3023", 18),  ("C07-B02-L2", "SKU-3004", 90),  ("C07-B04-L1", "SKU-3007", 65),
-            ("C08-B01-L1", "SKU-3008", 52),  ("C08-B03-L2", "SKU-3013", 84),
+            ("C08-B01-L1", "SKU-3008", 52),  ("C08-B02-L1", "SKU-3029", 6),   ("C08-B03-L2", "SKU-3013", 84),
 
-            // Sisi Bawah (Zona Selatan: S01..S05)
-            ("S01-B01-L1", "SKU-2001", 40), ("S01-B03-L1", "SKU-3020", 6),
-            ("S02-B01-L1", "SKU-2002", 16), ("S02-B02-L2", "SKU-3001", 12),
+            // Sisi Bawah (Zona Selatan: S01..S05) — S01-B01-L1 (2 bay), S02-B03-L3 (2 bay L3), S04-B01-L1 (2 bay x 2 level)
+            ("S01-B01-L1", "SKU-3025", 4),  ("S01-B03-L1", "SKU-3020", 6),
+            ("S02-B01-L1", "SKU-2002", 16), ("S02-B02-L2", "SKU-3001", 12), ("S02-B03-L3", "SKU-3030", 9),
             ("S03-B01-L1", "SKU-2003", 24), ("S03-B04-L2", "SKU-3010", 20),
-            ("S04-B01-L1", "SKU-2004", 32), ("S04-B03-L3", "SKU-3006", 11),
+            ("S04-B01-L1", "SKU-3026", 3),  ("S04-B03-L3", "SKU-3006", 11),
             ("S05-B01-L1", "SKU-3024", 50), ("S05-B02-L2", "SKU-3011", 28)
         };
 
@@ -405,6 +462,126 @@ public static class DevelopmentDataSeeder
             }
         }
 
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task EnsureMultiSkuSampleBinAsync(WarehouseNavDbContext db, CancellationToken ct)
+    {
+        // Pastikan N01-B01-L1 di WH-SBY-02 memiliki 4 jenis bin_inventories dengan unit berbeda (UNIT, PCS, PAIL, SET)
+        var targetBin = await db.StorageBins
+            .Include(b => b.Inventories)
+            .FirstOrDefaultAsync(b => b.LocationCode == "N01-B01-L1" &&
+                                      b.Rack != null &&
+                                      b.Rack.WarehouseId == SecondWarehouseId, ct);
+
+        if (targetBin is null || targetBin.Inventories.Count >= 4)
+            return;
+
+        var extraItems = new (string SkuCode, int Qty)[]
+        {
+            ("SKU-3001", 14), // UNIT
+            ("SKU-3002", 45), // PCS
+            ("SKU-3011", 8),  // PAIL
+            ("SKU-3013", 30)  // SET
+        };
+
+        var skuByCode = await db.SkuItems
+            .Where(s => extraItems.Select(x => x.SkuCode).Contains(s.SkuCode))
+            .ToDictionaryAsync(s => s.SkuCode, StringComparer.OrdinalIgnoreCase, ct);
+
+        var existingSkuIds = targetBin.Inventories.Select(i => i.SkuItemId).ToHashSet();
+        var added = false;
+
+        foreach (var (code, qty) in extraItems)
+        {
+            if (skuByCode.TryGetValue(code, out var sku) && existingSkuIds.Add(sku.Id))
+            {
+                db.BinInventories.Add(new BinInventory(Guid.NewGuid(), targetBin.Id, sku.Id, qty));
+                added = true;
+            }
+        }
+
+        if (added)
+            await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task EnsureMultiSlotSampleBinsAsync(WarehouseNavDbContext db, CancellationToken ct)
+    {
+        // Pastikan contoh Multi-Slot variatif (ke kanan L1/L3, vertikal L1..L2 & L2..L3, dan 2D) aktif di WH-JKT-01 & WH-SBY-02
+        await UpgradeBinToMultiSlotIfEligibleAsync(db, DefaultWarehouseId, "B01-B01-L1", baySpan: 2, levelSpan: 1, "SKU-2001", "Pallet Plastik 120x100 Heavy", "Bulk", "PCS", 16.0, 35, ct);
+        await UpgradeBinToMultiSlotIfEligibleAsync(db, DefaultWarehouseId, "B02-B01-L3", baySpan: 2, levelSpan: 1, "SKU-2005", "Pipa Baja Seamless 3\" Bundle", "Plumbing", "PALLET", 140.0, 6, ct);
+        await UpgradeBinToMultiSlotIfEligibleAsync(db, DefaultWarehouseId, "B03-B02-L2", baySpan: 1, levelSpan: 2, "SKU-2006", "Tabung Silinder Nitrogen Tall", "Industrial", "UNIT", 88.0, 10, ct);
+
+        await UpgradeBinToMultiSlotIfEligibleAsync(db, SecondWarehouseId, "S01-B01-L1", baySpan: 2, levelSpan: 1, "SKU-3025", "Kompresor Screw 15HP Oversized", "Machinery", "PALLET", 185.0, 4, ct);
+        await UpgradeBinToMultiSlotIfEligibleAsync(db, SecondWarehouseId, "S02-B03-L3", baySpan: 2, levelSpan: 1, "SKU-3030", "Conveyor Roller Frame 4m", "Equipment", "SET", 115.0, 9, ct);
+        await UpgradeBinToMultiSlotIfEligibleAsync(db, SecondWarehouseId, "S04-B01-L1", baySpan: 2, levelSpan: 2, "SKU-3026", "Panel Switchgear 20kV Tall", "Electrical", "PALLET", 240.0, 3, ct);
+        await UpgradeBinToMultiSlotIfEligibleAsync(db, SecondWarehouseId, "N03-B01-L3", baySpan: 3, levelSpan: 1, "SKU-3027", "Rail Crane I-Beam 6m Long", "Structural", "BUNDLE", 310.0, 5, ct);
+        await UpgradeBinToMultiSlotIfEligibleAsync(db, SecondWarehouseId, "C06-B04-L2", baySpan: 1, levelSpan: 2, "SKU-3028", "Rak Server Cabinet 42U Tall", "IT-Infra", "UNIT", 125.0, 4, ct);
+        await UpgradeBinToMultiSlotIfEligibleAsync(db, SecondWarehouseId, "C08-B02-L1", baySpan: 1, levelSpan: 2, "SKU-3029", "Tangki Kompresor Vertikal 500L", "Machinery", "UNIT", 165.0, 6, ct);
+    }
+
+    private static async Task UpgradeBinToMultiSlotIfEligibleAsync(
+        WarehouseNavDbContext db,
+        Guid warehouseId,
+        string anchorLocationCode,
+        int baySpan,
+        int levelSpan,
+        string skuCode,
+        string skuName,
+        string category,
+        string unit,
+        double weight,
+        int qty,
+        CancellationToken ct)
+    {
+        var anchor = await db.StorageBins
+            .Include(b => b.Inventories)
+            .FirstOrDefaultAsync(b => b.LocationCode == anchorLocationCode &&
+                                      b.Rack != null &&
+                                      b.Rack.WarehouseId == warehouseId, ct);
+
+        if (anchor is null || (anchor.BaySpan == baySpan && anchor.LevelSpan == levelSpan))
+            return;
+
+        var endBay = anchor.BayNumber + baySpan - 1;
+        var endLevel = anchor.LevelNumber + levelSpan - 1;
+
+        var overlapped = await db.StorageBins
+            .Include(b => b.Inventories)
+            .Where(b => b.RackId == anchor.RackId &&
+                        b.Id != anchor.Id &&
+                        b.BayNumber >= anchor.BayNumber && b.BayNumber <= endBay &&
+                        b.LevelNumber >= anchor.LevelNumber && b.LevelNumber <= endLevel)
+            .ToListAsync(ct);
+
+        // Hanya upgrade jika slot yang akan digabung kosong agar tidak menghapus inventori lain
+        if (overlapped.Any(b => b.Inventories.Count > 0))
+            return;
+
+        if (overlapped.Count > 0)
+        {
+            db.StorageBins.RemoveRange(overlapped);
+            await db.SaveChangesAsync(ct);
+        }
+
+        // Ganti anchor bin dengan versi multi-slot sambil mempertahankan Id & mengisi SKU oversized
+        var anchorId = anchor.Id;
+        var rackId = anchor.RackId;
+        var loc = LocationCode.Parse(anchor.LocationCode);
+        db.StorageBins.Remove(anchor);
+        await db.SaveChangesAsync(ct);
+
+        var multiBin = new StorageBin(anchorId, rackId, loc, isActive: true, baySpan: baySpan, levelSpan: levelSpan, maxCapacity: 120, lowCapacityThresholdPercent: 20);
+        db.StorageBins.Add(multiBin);
+
+        var sku = await db.SkuItems.FirstOrDefaultAsync(s => s.SkuCode == skuCode, ct);
+        if (sku is null)
+        {
+            sku = new SkuItem(Guid.NewGuid(), skuCode, skuName, category, unit, weight);
+            db.SkuItems.Add(sku);
+        }
+
+        db.BinInventories.Add(new BinInventory(Guid.NewGuid(), multiBin.Id, sku.Id, qty));
         await db.SaveChangesAsync(ct);
     }
 
@@ -426,17 +603,32 @@ public static class DevelopmentDataSeeder
             .Select(b => b.LocationCode)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var coveredCellsByRack = existingBins
+            .GroupBy(b => b.RackId)
+            .ToDictionary(
+                g => g.Key,
+                g => g.SelectMany(b =>
+                    Enumerable.Range(b.BayNumber, Math.Max(1, b.BaySpan))
+                        .SelectMany(bay => Enumerable.Range(b.LevelNumber, Math.Max(1, b.LevelSpan))
+                            .Select(level => (bay, level))))
+                    .ToHashSet());
+
         var changed = false;
 
         foreach (var rack in racks)
         {
             var bayCount = Math.Max(1, rack.BayCount);
             var levelCount = Math.Max(1, rack.LevelCount);
+            coveredCellsByRack.TryGetValue(rack.Id, out var covered);
+            covered ??= [];
 
             for (var bay = 1; bay <= bayCount; bay++)
             {
                 for (var level = 1; level <= levelCount; level++)
                 {
+                    if (covered.Contains((bay, level)))
+                        continue;
+
                     var locCode = LocationCode.Create(rack.Code, bay, level);
                     if (!existingCodes.Add(locCode.Value))
                         continue;
@@ -480,5 +672,115 @@ public static class DevelopmentDataSeeder
 
         if (invAdded)
             await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task EnsureSampleBinCapacitiesAsync(WarehouseNavDbContext db, CancellationToken ct)
+    {
+        // Atur variasi kapasitas bin (single-slot, multi-slot, LowCapacity, Full) secara idempoten
+        var targets = new Dictionary<string, (int MaxCap, int Threshold)>(StringComparer.OrdinalIgnoreCase)
+        {
+            // WH-JKT-01
+            ["A01-B01-L1"] = (200, 20), // 120/200 -> Available
+            ["A01-B03-L2"] = (250, 20), // 210/250 -> LowCapacity (tersisa 40/250 = 16%)
+            ["A02-B02-L1"] = (45, 20),  // 40/45   -> LowCapacity (tersisa 5/45 = 11%)
+            ["A03-B01-L1"] = (200, 20), // 150/200 -> Available
+            ["A04-B02-L2"] = (150, 20), // 130/150 -> LowCapacity (tersisa 20/150 = 13%)
+            ["A04-B03-L3"] = (60, 20),  // 60/60   -> Full
+            ["B01-B01-L1"] = (120, 20), // multi-slot 2 bay -> Available
+            ["B02-B01-L3"] = (120, 20), // multi-slot 2 bay -> Available
+            ["B03-B02-L2"] = (120, 20), // multi-slot 2 level -> Available
+
+            // WH-SBY-02
+            ["N01-B01-L1"] = (110, 20), // 97/110 (4 SKU) -> LowCapacity (tersisa 13/110 = 11.8%)
+            ["N02-B01-L1"] = (200, 20), // 160/200 -> LowCapacity (tersisa 40/200 = 20%)
+            ["C01-B03-L2"] = (300, 20), // 260/300 -> LowCapacity (tersisa 40/300 = 13.3%)
+            ["C03-B01-L1"] = (200, 20), // 180/200 -> LowCapacity
+            ["C06-B03-L1"] = (250, 20), // 210/250 -> LowCapacity
+            ["S05-B01-L1"] = (50, 20),  // 50/50   -> Full
+            ["S01-B01-L1"] = (120, 20), // multi-slot
+            ["S02-B03-L3"] = (120, 20), // multi-slot
+            ["S04-B01-L1"] = (160, 20), // multi-slot 2x2
+            ["N03-B01-L3"] = (180, 20), // multi-slot 3 bay
+            ["C06-B04-L2"] = (120, 20), // multi-slot 2 level
+            ["C08-B02-L1"] = (120, 20)  // multi-slot 2 level
+        };
+
+        var codes = targets.Keys.ToList();
+        var bins = await db.StorageBins
+            .Include(b => b.Inventories)
+            .Where(b => codes.Contains(b.LocationCode))
+            .ToListAsync(ct);
+
+        var updated = false;
+        foreach (var bin in bins)
+        {
+            if (!targets.TryGetValue(bin.LocationCode, out var cfg))
+                continue;
+
+            var desiredMax = Math.Max(cfg.MaxCap, bin.UsedCapacity);
+            if (bin.MaxCapacity != desiredMax || bin.LowCapacityThresholdPercent != cfg.Threshold)
+            {
+                bin.UpdateCapacity(desiredMax, cfg.Threshold);
+                updated = true;
+            }
+        }
+
+        if (updated)
+            await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task EnsureMultiSlotSchemaOnPostgresAsync(WarehouseNavDbContext db, CancellationToken ct)
+    {
+        if (!db.Database.IsNpgsql())
+            return;
+
+        const string sql = """
+            CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+            DO $$
+            DECLARE
+                target_table text;
+            BEGIN
+                IF to_regclass('"WareHouse".storage_bins') IS NOT NULL THEN
+                    target_table := '"WareHouse".storage_bins';
+                ELSIF to_regclass('public.storage_bins') IS NOT NULL THEN
+                    target_table := 'public.storage_bins';
+                END IF;
+
+                IF target_table IS NOT NULL THEN
+                    EXECUTE format('ALTER TABLE %s ADD COLUMN IF NOT EXISTS bay_span integer NOT NULL DEFAULT 1', target_table);
+                    EXECUTE format('ALTER TABLE %s ADD COLUMN IF NOT EXISTS level_span integer NOT NULL DEFAULT 1', target_table);
+                    EXECUTE format('ALTER TABLE %s ADD COLUMN IF NOT EXISTS max_capacity integer NOT NULL DEFAULT 100', target_table);
+                    EXECUTE format('ALTER TABLE %s ADD COLUMN IF NOT EXISTS low_capacity_threshold_percent integer NOT NULL DEFAULT 20', target_table);
+
+                    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_storage_bins_bay_span_positive') THEN
+                        EXECUTE format('ALTER TABLE %s ADD CONSTRAINT ck_storage_bins_bay_span_positive CHECK (bay_span > 0)', target_table);
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_storage_bins_level_span_positive') THEN
+                        EXECUTE format('ALTER TABLE %s ADD CONSTRAINT ck_storage_bins_level_span_positive CHECK (level_span > 0)', target_table);
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_storage_bins_max_capacity_positive') THEN
+                        EXECUTE format('ALTER TABLE %s ADD CONSTRAINT ck_storage_bins_max_capacity_positive CHECK (max_capacity > 0)', target_table);
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_storage_bins_low_capacity_threshold_range') THEN
+                        EXECUTE format('ALTER TABLE %s ADD CONSTRAINT ck_storage_bins_low_capacity_threshold_range CHECK (low_capacity_threshold_percent >= 1 AND low_capacity_threshold_percent <= 99)', target_table);
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ex_storage_bins_no_overlap') THEN
+                        EXECUTE format($f$
+                            ALTER TABLE %s
+                                ADD CONSTRAINT ex_storage_bins_no_overlap
+                                EXCLUDE USING GIST (
+                                    rack_id WITH =,
+                                    int4range(bay_number, bay_number + bay_span) WITH &&,
+                                    int4range(level_number, level_number + level_span) WITH &&
+                                )
+                                WHERE (is_active = TRUE)
+                        $f$, target_table);
+                    END IF;
+                END IF;
+            END $$;
+            """;
+
+        await db.Database.ExecuteSqlRawAsync(sql, ct);
     }
 }
