@@ -12,6 +12,14 @@ namespace WarehouseNav.API.Controllers;
 [Authorize]
 public sealed class WarehousesController(ISender sender) : ControllerBase
 {
+    [HttpGet]
+    [ProducesResponseType(typeof(IReadOnlyList<WarehouseSummaryDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAll(CancellationToken ct)
+    {
+        var list = await sender.Send(new GetWarehousesQuery(), ct);
+        return Ok(list);
+    }
+
     [HttpGet("{id:guid}/map")]
     [ProducesResponseType(typeof(WarehouseMapDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status304NotModified)]
@@ -22,7 +30,8 @@ public sealed class WarehousesController(ISender sender) : ControllerBase
         if (map is null)
             return NotFound(new { message = $"Warehouse '{id}' tidak ditemukan." });
 
-        var etag = $"\"wh-{map.Id:N}-v{map.LayoutVersion}\"";
+        var occupiedSig = map.Racks.Sum(r => r.OccupiedSlots?.Sum(s => s.BaySpan + (s.LevelSpan * 10)) ?? 0);
+        var etag = $"\"wh-{map.Id:N}-v{map.LayoutVersion}-occ{occupiedSig}\"";
         if (Request.Headers.TryGetValue(HeaderNames.IfNoneMatch, out var incoming) &&
             string.Equals(incoming.ToString(), etag, StringComparison.Ordinal))
         {

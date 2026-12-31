@@ -1,4 +1,5 @@
 ﻿using WarehouseNav.Shared.DTOs;
+using WarehouseNav.Shared.Enums;
 
 namespace WarehouseNav.Web.Rendering;
 
@@ -16,7 +17,9 @@ public sealed record MapHitResult(
     Guid? EdgeId,
     Guid? NodeId,
     double WorldX,
-    double WorldY);
+    double WorldY,
+    int? Bay = null,
+    int? Level = null);
 
 public sealed class WarehouseMapRenderState
 {
@@ -25,9 +28,12 @@ public sealed class WarehouseMapRenderState
     public bool IsIsometric { get; set; }
     public bool ShowGrid { get; set; } = true;
     public bool ShowNodesAndEdges { get; set; } = true;
+    public bool ShowZoneFloorLabels { get; set; } = true;
 
     public Guid? StartNodeId { get; set; }
     public Guid? SelectedRackId { get; set; }
+    public int? SelectedBay { get; set; }
+    public int? SelectedLevel { get; set; }
     public Guid? SelectedEdgeId { get; set; }
     public Guid? SelectedNodeId { get; set; }
 
@@ -39,5 +45,6 @@ public sealed class WarehouseMapRenderState
     public float AnimationPhase { get; set; }
 
     public Guid? CurrentUserId { get; set; }
+    public VehicleMode ActiveVehicleMode { get; set; } = VehicleMode.ReachTruck;
     public Dictionary<Guid, OperatorPositionDto> LiveOperators { get; } = [];
 }

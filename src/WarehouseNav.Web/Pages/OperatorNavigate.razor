@@ -13,123 +13,194 @@
 @inject SimulatedWalkPositionProvider SimWalkProvider
 @inject WarehouseApiClient Api
 @inject AuthStateService Auth
+@inject NavigationHeaderState HeaderState
 @inject IConfiguration Config
 @inject NavigationManager Nav
 
 @if (!Auth.IsAuthenticated)
 {
-    <div class="alert alert-info m-3">
-        Silakan <a href="/login">login terlebih dahulu</a> untuk membuka navigasi gudang.
+    <div class="auth-empty-state">
+        <div class="auth-empty-card">
+            <h5>Sesi Belum Aktif</h5>
+            <p>Silakan login terlebih dahulu untuk membuka peta navigasi gudang.</p>
+            <a class="btn-cta-emerald" href="/login">Masuk ke WarehouseNav</a>
+        </div>
     </div>
 }
 else
 {
-    <div class="workspace-grid">
-        <aside class="side-panel">
-            <h5>Navigasi Operator</h5>
-
-            <div class="panel-section small">
-                <div class="d-flex justify-content-between align-items-center">
-                    <span>SignalR: <strong>@_hubStatus</strong></span>
-                    <span class="text-info">Live: @_renderState.LiveOperators.Count</span>
+    <div class="workspace-grid operator-workspace">
+        <aside class="side-panel operator-sidebar">
+            <!-- Alert / Camera Notification Banner -->
+            @if (!string.IsNullOrEmpty(_toastTitle) || !string.IsNullOrEmpty(_toastMessage))
+            {
+                <div class="alert-banner @(_toastIsError ? "is-error" : "is-info")">
+                    <div class="alert-banner-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <line x1="2" y1="2" x2="22" y2="22" />
+                            <path d="M7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16" />
+                            <path d="M9.5 4h5L17 7h3a2 2 0 0 1 2 2v7.5" />
+                            <path d="M14.121 15.121A3 3 0 1 1 9.88 10.88" />
+                        </svg>
+                    </div>
+                    <div class="alert-banner-body">
+                        @if (!string.IsNullOrEmpty(_toastTitle))
+                        {
+                            <div class="alert-banner-title">@_toastTitle</div>
+                        }
+                        @if (!string.IsNullOrEmpty(_toastMessage))
+                        {
+                            <div class="alert-banner-desc">@_toastMessage</div>
+                        }
+                    </div>
+                    <button class="alert-banner-close" @onclick="DismissToast" title="Tutup">×</button>
                 </div>
+            }
 
-                <div class="d-flex gap-1 mt-2">
-                    <button class="btn btn-xs @(SimWalkProvider.IsRunning ? "btn-danger" : "btn-outline-info") flex-fill"
-                            disabled="@(_renderState.ActiveRoute is null)"
-                            @onclick="ToggleSimulatedWalkAsync">
-                        @(SimWalkProvider.IsRunning ? "Stop Simulasi" : "Simulasi Jalan")
-                    </button>
-                    <button class="btn btn-xs @(QrCameraProvider.IsRunning ? "btn-danger" : "btn-outline-warning") flex-fill"
-                            @onclick="ToggleQrCameraAsync">
-                        @(QrCameraProvider.IsRunning ? "Tutup Kamera" : "Scan QR")
-                    </button>
+            <!-- QR Camera & Manual QR Drawer (shown when Scan QR is toggled) -->
+            @if (QrCameraProvider.IsRunning || _showQrManualPanel)
+            {
+                <div class="nav-card qr-panel">
+                    <div class="nav-card-header">
+                        <span class="nav-card-title">Pemindai QR Checkpoint</span>
+                        <button class="text-btn-danger" @onclick="CloseQrPanelAsync">Tutup</button>
+                    </div>
+                    @if (QrCameraProvider.IsRunning)
+                    {
+                        <div id="qr-reader-container" class="qr-reader-box"></div>
+                    }
+                    <div class="search-row mt-2">
+                        <div class="search-input-wrap">
+                            <input class="dark-input" placeholder="Kode QR (cth: QR-WH01-A1-N)" @bind="_manualQrInput" />
+                        </div>
+                        <button class="btn-sky" @onclick="SendManualQrAsync">Scan</button>
+                    </div>
                 </div>
+            }
 
-                @if (QrCameraProvider.IsRunning)
+            <!-- Card 1: Gudang, Kendaraan, Titik Awal & Mode Tampilan -->
+            <div class="nav-card">
+                @if (_warehouses.Count > 1)
                 {
-                    <div id="qr-reader-container" class="mt-2" style="width:100%;"></div>
+                    <div class="field-group mb-2">
+                        <label class="field-label">Gudang (Warehouse)</label>
+                        <select class="dark-select" @bind="_warehouseId" @bind:after="SwitchWarehouseAsync">
+                            @foreach (var wh in _warehouses)
+                            {
+                                <option value="@wh.Id">@wh.Code — @wh.Name</option>
+                            }
+                        </select>
+                    </div>
                 }
 
-                <div class="input-group input-group-sm mt-2">
-                    <input class="form-control" placeholder="Test QR (cth: QR-WH01-A1-N)" @bind="_manualQrInput" />
-                    <button class="btn btn-outline-light" @onclick="SendManualQrAsync">Scan</button>
+                <div class="controls-two-col">
+                    <div class="field-group">
+                        <label class="field-label">Kendaraan</label>
+                        <select class="dark-select" @bind="_vehicleMode" @bind:after="SyncVehicleModeAsync">
+                            @foreach (var mode in Enum.GetValues<VehicleMode>())
+                            {
+                                <option value="@mode">@mode</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="field-group">
+                        <label class="field-label">Titik Awal (Node)</label>
+                        <select class="dark-select" @bind="_startNodeId" @bind:after="SyncStartNodeAsync">
+                            @if (_renderState.Map is not null)
+                            {
+                                @foreach (var n in _renderState.Map.Nodes.Where(x => x.IsWalkable))
+                                {
+                                    <option value="@n.Id">@FormatNodeOption(n)</option>
+                                }
+                            }
+                        </select>
+                    </div>
                 </div>
-            </div>
 
-            @if (!string.IsNullOrEmpty(_toastMessage))
-            {
-                <div class="alert alert-danger py-1 px-2 small">@_toastMessage</div>
-            }
-
-            @if (Auth.IsInRole(UserRole.Supervisor) || Auth.IsInRole(UserRole.Admin))
-            {
-                <div class="panel-section small">
-                    <strong>Control Room — Operator Aktif (@_renderState.LiveOperators.Count)</strong>
-                    @foreach (var op in _renderState.LiveOperators.Values)
-                    {
-                        <div class="mt-1">
-                            • <strong>@op.FullName</strong> (@op.VehicleMode) — (@op.X.ToString("0.#"), @op.Y.ToString("0.#"))
-                        </div>
-                    }
-                </div>
-            }
-
-            <!-- Mode Kendaraan & Tampilan -->
-            <div class="panel-section">
-                <label class="form-label small">Kendaraan</label>
-                <select class="form-select form-select-sm" @bind="_vehicleMode">
-                    @foreach (var mode in Enum.GetValues<VehicleMode>())
-                    {
-                        <option value="@mode">@mode</option>
-                    }
-                </select>
-
-                <label class="form-label small mt-2">Titik Awal (Node)</label>
-                <select class="form-select form-select-sm" @bind="_startNodeId" @bind:after="SyncStartNode">
-                    @if (_renderState.Map is not null)
-                    {
-                        @foreach (var n in _renderState.Map.Nodes.Where(x => x.IsWalkable))
-                        {
-                            <option value="@n.Id">@(n.Label ?? n.NodeType.ToString()) (@n.PosX, @n.PosY)</option>
-                        }
-                    }
-                </select>
-
-                <div class="d-flex gap-2 mt-2">
-                    <button class="btn btn-sm @(!_renderState.IsIsometric ? "btn-primary" : "btn-outline-secondary") flex-fill"
+                <div class="view-mode-toggle">
+                    <button class="view-mode-btn @(!_renderState.IsIsometric ? "is-active" : null)"
                             @onclick="() => SetViewMode(false)">
-                        2D Top-Down
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="3" width="7" height="7" />
+                            <rect x="14" y="3" width="7" height="7" />
+                            <rect x="14" y="14" width="7" height="7" />
+                            <rect x="3" y="14" width="7" height="7" />
+                        </svg>
+                        <span>2D Top-Down</span>
                     </button>
-                    <button class="btn btn-sm @(_renderState.IsIsometric ? "btn-primary" : "btn-outline-secondary") flex-fill"
+                    <button class="view-mode-btn @(_renderState.IsIsometric ? "is-active" : null)"
                             @onclick="() => SetViewMode(true)">
-                        2.5D Iso
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 2 2 7l10 5 10-5-10-5Z" />
+                            <path d="m2 17 10 5 10-5" />
+                            <path d="m2 12 10 5 10-5" />
+                        </svg>
+                        <span>2.5D Iso</span>
                     </button>
                 </div>
             </div>
 
-            <!-- Search SKU -->
-            <div class="panel-section">
-                <label class="form-label small">Cari SKU / Lokasi</label>
-                <div class="input-group input-group-sm">
-                    <input class="form-control" placeholder="cth: SKU-10 / Baut / A01"
-                           @bind="_searchQuery" @bind:event="oninput" @onkeyup="HandleSearchKeyUp" />
-                    <button class="btn btn-primary" @onclick="SearchSkuAsync">Cari</button>
+            <!-- Card 2: Cari SKU / Lokasi -->
+            <div class="nav-card search-card">
+                <div class="nav-card-header">
+                    <span class="nav-card-title">Cari SKU / Lokasi</span>
+                    @if (_searchResults.Count > 0)
+                    {
+                        <span class="nav-card-meta">@_searchResults.Count hasil</span>
+                    }
                 </div>
+
+                <div class="search-row">
+                    <div class="search-input-wrap">
+                        <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="8" />
+                            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                        </svg>
+                        <input class="dark-input has-icon"
+                               placeholder="cth: SKU-2003 / b03 / A01"
+                               @bind="_searchQuery"
+                               @bind:event="oninput"
+                               @onkeyup="HandleSearchKeyUp" />
+                    </div>
+                    <button class="btn-sky" @onclick="SearchSkuAsync">Cari</button>
+                </div>
+
+                @if (!string.IsNullOrEmpty(_statusMessage))
+                {
+                    <div class="inline-status-warn">@_statusMessage</div>
+                }
 
                 @if (_searchResults.Count > 0)
                 {
-                    <div class="result-list mt-2">
+                    <div class="sku-result-list">
                         @foreach (var item in _searchResults)
                         {
-                            <div class="result-item">
-                                <div>
-                                    <strong>@item.SkuCode</strong> — @item.SkuName
-                                    <div class="small text-muted">@item.LocationCode (Stok: @item.Quantity @item.Unit)</div>
+                            <div class="sku-result-card">
+                                <div class="sku-result-info">
+                                    <div class="sku-result-top">
+                                        <span class="sku-code">@item.SkuCode</span>
+                                        <span class="sku-loc">@FormatItemLocation(item)</span>
+                                    </div>
+                                    <div class="sku-name" title="@item.SkuName">@item.SkuName</div>
+                                    <div class="sku-cap-row">
+                                        <span class="sku-cap-text">@item.UsedCapacity/@item.MaxCapacity unit</span>
+                                        @if (item.CapacityStatus == BinCapacityStatus.Full)
+                                        {
+                                            <span class="cap-badge is-full">Penuh</span>
+                                        }
+                                        else if (item.CapacityStatus == BinCapacityStatus.LowCapacity)
+                                        {
+                                            <span class="cap-badge is-low">Sisa @item.RemainingCapacity</span>
+                                        }
+                                    </div>
+                                    @if (item.CapacityStatus == BinCapacityStatus.LowCapacity && !string.IsNullOrWhiteSpace(item.CapacityMessage))
+                                    {
+                                        <div class="sku-cap-alert">@item.CapacityMessage</div>
+                                    }
                                 </div>
-                                <div class="d-flex gap-1">
-                                    <button class="btn btn-xs btn-outline-primary" @onclick="() => AddToPicklist(item)">+List</button>
-                                    <button class="btn btn-xs btn-success" @onclick="() => NavigateSingleAsync(item)">Go</button>
+                                <div class="sku-result-actions">
+                                    <button class="btn-chip-ghost" @onclick="() => AddToPicklist(item)">+</button>
+                                    <button class="btn-chip-go" @onclick="() => NavigateSingleAsync(item)">Go</button>
                                 </div>
                             </div>
                         }
@@ -137,93 +208,371 @@ else
                 }
             </div>
 
-            <!-- Multi-Stop Picklist -->
-            <div class="panel-section">
-                <div class="d-flex justify-content-between align-items-center">
-                    <strong class="small">Picklist (@_picklist.Count)</strong>
+            <!-- Control Room (Supervisor/Admin) -->
+            @if ((Auth.IsInRole(UserRole.Supervisor) || Auth.IsInRole(UserRole.Admin)) && _renderState.LiveOperators.Count > 0)
+            {
+                <div class="nav-card">
+                    <div class="nav-card-header">
+                        <span class="nav-card-title">Operator Aktif</span>
+                        <span class="count-pill">@_renderState.LiveOperators.Count</span>
+                    </div>
+                    <div class="live-op-list">
+                        @foreach (var op in _renderState.LiveOperators.Values)
+                        {
+                            <div class="live-op-row">
+                                <span class="live-op-dot"></span>
+                                <span class="live-op-name">@op.FullName</span>
+                                <span class="live-op-meta">@op.VehicleMode · (@op.X.ToString("0.#"), @op.Y.ToString("0.#"))</span>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+
+            <!-- Card 3: Picklist (Pinned towards bottom) -->
+            <div class="nav-card picklist-card">
+                <div class="nav-card-header">
+                    <div class="picklist-title-wrap">
+                        <span class="nav-card-title">Picklist</span>
+                        <span class="count-pill">@_picklist.Count</span>
+                    </div>
                     @if (_picklist.Count > 0)
                     {
-                        <button class="btn btn-link btn-sm p-0 text-danger" @onclick="ClearPicklist">Reset</button>
+                        <button class="text-btn-danger" @onclick="ClearPicklistAsync">Reset</button>
                     }
                 </div>
 
-                @foreach (var p in _picklist)
+                @if (_picklist.Count == 0)
                 {
-                    <div class="picklist-chip">
-                        <span>@p.LocationCode — @p.SkuCode</span>
-                        <button class="btn-close-chip" @onclick="() => _picklist.Remove(p)">×</button>
+                    <div class="picklist-empty">
+                        Tambahkan SKU dari pencarian di atas untuk membuat rute multi-stop.
+                    </div>
+                }
+                else
+                {
+                    <div class="picklist-items">
+                        @for (var i = 0; i < _picklist.Count; i++)
+                        {
+                            var item = _picklist[i];
+                            var index = i + 1;
+                            var zoneLabel = ResolveZoneNameForRack(item.RackId);
+                            <div class="picklist-item">
+                                <span class="picklist-num">@index</span>
+                                <div class="picklist-item-body">
+                                    <div class="picklist-loc">@FormatItemLocation(item)</div>
+                                    <div class="picklist-sub">@item.SkuCode@(zoneLabel is not null ? $" · {zoneLabel}" : "")</div>
+                                </div>
+                                <button class="picklist-remove" @onclick="() => RemoveFromPicklistAsync(item)" title="Hapus">×</button>
+                            </div>
+                        }
                     </div>
                 }
 
-                <button class="btn btn-success btn-sm w-100 mt-2"
+                <button class="btn-cta-emerald"
                         disabled="@(_picklist.Count == 0 || _loadingRoute)"
                         @onclick="ComputePicklistRouteAsync">
-                    @(_loadingRoute ? "Menghitung..." : "Hitung Rute Optimal")
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="6" cy="19" r="3" />
+                        <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+                        <circle cx="18" cy="5" r="3" />
+                    </svg>
+                    <span>@(_loadingRoute ? "Menghitung Rute..." : "Hitung Rute Optimal")</span>
                 </button>
             </div>
-
-            @if (!string.IsNullOrEmpty(_statusMessage))
-            {
-                <div class="alert alert-warning py-1 px-2 small">@_statusMessage</div>
-            }
-
-            <!-- Hasil Rute & Turn-by-Turn -->
-            @if (_renderState.ActiveRoute is not null)
-            {
-                var route = _renderState.ActiveRoute;
-                <div class="panel-section">
-                    <div class="route-summary">
-                        <span>Jarak: <strong>@route.TotalDistanceMeters m</strong></span>
-                        <span>Estimasi: <strong>@route.EstimatedSeconds dtk</strong></span>
-                    </div>
-                    <ol class="turn-list mt-2">
-                        @foreach (var step in route.Instructions)
-                        {
-                            <li>@step.Text</li>
-                        }
-                    </ol>
-                </div>
-            }
-
-            <!-- Info Hit-Test -->
-            @if (!string.IsNullOrEmpty(_hitInfo))
-            {
-                <div class="panel-section small">
-                    <strong>Objek Dipilih:</strong> @_hitInfo
-                    @if (_renderState.SelectedEdgeId.HasValue)
-                    {
-                        <button class="btn btn-outline-danger btn-sm w-100 mt-1" @onclick="ReportObstacleOnSelectedEdgeAsync">
-                            Laporkan Halangan di Lorong Ini
-                        </button>
-                    }
-                </div>
-            }
         </aside>
 
-        <main class="canvas-pane">
+        <main class="canvas-pane operator-canvas-pane">
             <WarehouseMapCanvas @ref="_canvasRef"
                                 State="_renderState"
                                 OnCanvasClick="HandleCanvasClick" />
+
+            <!-- Floating Top-Left: Zone Legend Pill -->
+            @if (_renderState.Map is { Zones.Count: > 0 } map)
+            {
+                <div class="map-floating-pill map-legend-pill">
+                    @foreach (var zone in map.Zones)
+                    {
+                        var dotColor = string.IsNullOrWhiteSpace(zone.ColorHex) ? "#38bdf8" : zone.ColorHex;
+                        <span class="legend-item">
+                            <span class="legend-dot" style="background:@dotColor;"></span>
+                            <span>@zone.Code · @zone.Name</span>
+                        </span>
+                    }
+                </div>
+            }
+
+            <!-- Floating Top-Right: Route Metrics & Quick Tools -->
+            <div class="map-top-right-stack">
+                @if (_renderState.ActiveRoute is { } activeRoute)
+                {
+                    <div class="map-floating-pill map-metrics-pill">
+                        <span class="metric-item">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z" />
+                                <path d="m7.5 10.5 2 2M10.5 7.5l2 2M13.5 4.5l2 2" />
+                            </svg>
+                            <strong>@activeRoute.TotalDistanceMeters.ToString("0.#") m</strong>
+                        </span>
+                        <span class="metric-divider"></span>
+                        <span class="metric-item">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="10" />
+                                <polyline points="12 6 12 12 16 14" />
+                            </svg>
+                            <strong>@FormatDuration(activeRoute.EstimatedSeconds)</strong>
+                        </span>
+                        <span class="metric-divider"></span>
+                        <span class="metric-item is-amber">
+                            <strong>@activeRoute.Stops.Count Titik</strong>
+                        </span>
+                    </div>
+
+                    <button class="map-floating-btn @(SimWalkProvider.IsRunning ? "is-danger" : null)"
+                            @onclick="ToggleSimulatedWalkAsync"
+                            title="Simulasi pergerakan operator di sepanjang rute">
+                        @(SimWalkProvider.IsRunning ? "Stop Simulasi" : "Simulasi")
+                    </button>
+                }
+
+                <button class="map-floating-btn @(_renderState.ShowNodesAndEdges ? "is-active" : null)"
+                        @onclick="ToggleNodesLayer"
+                        title="Tampilkan / sembunyikan node & lorong">
+                    Node
+                </button>
+            </div>
+
+            <!-- Floating Selected Rack / Location Card (Appears instantly on box click) -->
+            @if (_selectedLocation is { } loc)
+            {
+                var primaryItem = _selectedSlotItems.FirstOrDefault();
+
+                <div class="map-location-card">
+                    <div class="loc-card-section loc-card-top">
+                        <div class="loc-header-left">
+                            <div class="loc-code-row">
+                                <span class="loc-zone-dot" style="background:@loc.ZoneColor;"></span>
+                                <span class="loc-card-code">@loc.LocationCode</span>
+                            </div>
+                            <div class="loc-card-zone">@loc.ZoneLabel</div>
+                        </div>
+                        <button class="loc-close-btn" @onclick="ClearHitInfo" title="Tutup">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                                <line x1="18" y1="6" x2="6" y2="18" />
+                                <line x1="6" y1="6" x2="18" y2="18" />
+                            </svg>
+                        </button>
+                    </div>
+
+                    @if (loc.LevelCount > 1)
+                    {
+                        <div class="loc-card-section loc-level-picker">
+                            <span class="loc-level-label">Pilih Lantai</span>
+                            <div class="loc-level-pills">
+                                @for (var lv = 1; lv <= loc.LevelCount; lv++)
+                                {
+                                    var targetLevel = lv;
+                                    var hasStock = loc.OccupiedLevelsInBay.Contains(targetLevel);
+                                    var isActiveLevel = loc.Level == targetLevel;
+                                    <button class="loc-level-pill @(isActiveLevel ? "is-active" : null) @(hasStock ? "has-stock" : null)"
+                                            @onclick="() => SwitchSelectedLevelAsync(targetLevel)"
+                                            title="@(hasStock ? $"Lantai {targetLevel} (Ada stok)" : $"Lantai {targetLevel} (Kosong)")">
+                                        @if (hasStock)
+                                        {
+                                            <span class="loc-level-dot"></span>
+                                        }
+                                        <span>@($"L{targetLevel}")</span>
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    @if (_loadingSelectedItems)
+                    {
+                        <div class="loc-card-section">
+                            <div class="loc-card-loading">Memuat isi box...</div>
+                        </div>
+                    }
+                    else if (primaryItem is not null)
+                    {
+                        <div class="loc-card-section loc-badge-section">
+                            <div class="loc-badge-row">
+                                <span class="loc-multi-badge">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+                                        <path d="m3.3 7 8.7 5 8.7-5" />
+                                        <path d="M12 22V12" />
+                                    </svg>
+                                    <span>@_selectedSlotItems.Count jenis item di box ini</span>
+                                </span>
+                                <span class="sku-cap-text">@primaryItem.UsedCapacity/@primaryItem.MaxCapacity unit</span>
+                            </div>
+                            @if (primaryItem.CapacityStatus == BinCapacityStatus.Full)
+                            {
+                                <div class="loc-cap-banner is-full">Penuh · @(primaryItem.CapacityMessage ?? $"{primaryItem.UsedCapacity}/{primaryItem.MaxCapacity} unit")</div>
+                            }
+                            else if (primaryItem.CapacityStatus == BinCapacityStatus.LowCapacity && !string.IsNullOrWhiteSpace(primaryItem.CapacityMessage))
+                            {
+                                <div class="loc-cap-banner is-low">@primaryItem.CapacityMessage</div>
+                            }
+                        </div>
+
+                        <div class="loc-card-section loc-items-section">
+                            <div class="loc-box-items-scroll">
+                                @foreach (var item in _selectedSlotItems)
+                                {
+                                    <div class="loc-sku-card">
+                                        <div class="loc-sku-card-left">
+                                            <div class="loc-box-sku-code">@item.SkuCode</div>
+                                            <div class="loc-box-sku-name" title="@item.SkuName">@item.SkuName</div>
+                                        </div>
+                                        <span class="loc-stock-badge">Stok: @item.Quantity @item.Unit</span>
+                                    </div>
+                                }
+                            </div>
+
+                            <div class="loc-box-actions">
+                                <button class="loc-btn-picklist" @onclick="() => AddToPicklist(primaryItem)">
+                                    + Picklist
+                                </button>
+                                <button class="loc-btn-route" @onclick="() => NavigateSingleAsync(primaryItem)">
+                                    Rute ke Sini
+                                </button>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="loc-card-section">
+                            <div class="loc-card-empty">Slot ini belum memiliki data SKU.</div>
+                        </div>
+                    }
+                </div>
+            }
+
+            <!-- Floating Selected Edge Obstacle Report (appears only when clicking an aisle edge) -->
+            @if (_renderState.SelectedEdgeId.HasValue && !string.IsNullOrEmpty(_selectedEdgeInfo))
+            {
+                <div class="map-location-card">
+                    <div class="loc-card-top">
+                        <div>
+                            <div class="loc-card-code">Lorong Dipilih</div>
+                            <div class="loc-card-zone">@_selectedEdgeInfo</div>
+                        </div>
+                        <button class="alert-banner-close" @onclick="ClearHitInfo" title="Tutup">×</button>
+                    </div>
+                    <button class="btn-obstacle-report mt-2" @onclick="ReportObstacleOnSelectedEdgeAsync">
+                        Laporkan Halangan di Lorong Ini
+                    </button>
+                </div>
+            }
+
+            <!-- Floating Bottom-Left: Turn-by-Turn Instruction Banner -->
+            @if (_renderState.ActiveRoute is { Instructions.Count: > 0 } navRoute)
+            {
+                var stepIdx = Math.Clamp(_activeInstructionIndex, 0, navRoute.Instructions.Count - 1);
+                var currentInstruction = navRoute.Instructions[stepIdx];
+                var primaryStop = navRoute.Stops.FirstOrDefault();
+                var stopSku = primaryStop is not null
+                    ? _picklist.FirstOrDefault(p => p.StorageBinId == primaryStop.BinId)?.SkuCode
+                    : null;
+
+                <div class="map-turn-banner">
+                    <div class="turn-icon-box" aria-hidden="true">
+                        @if (currentInstruction.Direction == TurnDirection.Left)
+                        {
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M9 14 4 9l5-5" />
+                                <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+                            </svg>
+                        }
+                        else if (currentInstruction.Direction == TurnDirection.Right)
+                        {
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="m15 14 5-5-5-5" />
+                                <path d="M4 20v-7a4 4 0 0 1 4-4h12" />
+                            </svg>
+                        }
+                        else
+                        {
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="m12 5-5 5" />
+                                <path d="m12 5 5 5" />
+                                <path d="M12 5v14" />
+                            </svg>
+                        }
+                    </div>
+
+                    <div class="turn-banner-body">
+                        <div class="turn-banner-head">
+                            <span class="turn-step-label">Tujuan @(Math.Min(stepIdx + 1, Math.Max(1, navRoute.Stops.Count))) dari @Math.Max(1, navRoute.Stops.Count)</span>
+                            @if (primaryStop is not null)
+                            {
+                                <span class="turn-loc-code">@FormatStopLocation(primaryStop)</span>
+                            }
+                        </div>
+                        <div class="turn-banner-text">
+                            @currentInstruction.Text@(stopSku is not null ? $" · Ambil {stopSku}" : "")
+                        </div>
+                    </div>
+
+                    @if (navRoute.Instructions.Count > 1)
+                    {
+                        <div class="turn-step-nav">
+                            <button class="turn-step-btn" disabled="@(stepIdx == 0)" @onclick="PrevInstruction" title="Langkah sebelumnya">‹</button>
+                            <button class="turn-step-btn" disabled="@(stepIdx >= navRoute.Instructions.Count - 1)" @onclick="NextInstruction" title="Langkah berikutnya">›</button>
+                        </div>
+                    }
+                </div>
+            }
         </main>
     </div>
 }
 
 @code {
     private WarehouseMapCanvas? _canvasRef;
-    private readonly WarehouseMapRenderState _renderState = new();
+    private readonly WarehouseMapRenderState _renderState = new()
+    {
+        IsIsometric = true,
+        ShowNodesAndEdges = false,
+        ShowZoneFloorLabels = false,
+        ActiveVehicleMode = VehicleMode.ReachTruck
+    };
 
     private Guid _warehouseId;
+    private List<WarehouseSummaryDto> _warehouses = [];
     private Guid _startNodeId;
-    private VehicleMode _vehicleMode = VehicleMode.Forklift;
+    private Guid? _preSimulationStartNodeId;
+    private VehicleMode _vehicleMode = VehicleMode.ReachTruck;
     private string _searchQuery = string.Empty;
     private List<InventorySearchResultDto> _searchResults = [];
     private readonly List<InventorySearchResultDto> _picklist = [];
     private string? _statusMessage;
-    private string? _hitInfo;
+    private string? _selectedEdgeInfo;
     private bool _loadingRoute;
+    private SelectedLocationInfo? _selectedLocation;
+    private List<InventorySearchResultDto> _selectedSlotItems = [];
+    private bool _loadingSelectedItems;
     private string _hubStatus = "Connecting...";
+
+    private sealed record SelectedLocationInfo(
+        Guid RackId,
+        string RackCode,
+        int Bay,
+        int Level,
+        int LevelCount,
+        HashSet<int> OccupiedLevelsInBay,
+        string LocationCode,
+        string ZoneLabel,
+        string ZoneColor,
+        double PosX,
+        double PosY);
+    private string? _toastTitle;
     private string? _toastMessage;
+    private bool _toastIsError = true;
+    private bool _showQrManualPanel;
     private string _manualQrInput = "QR-WH01-A1-N";
+    private int _activeInstructionIndex;
 
     protected override async Task OnInitializedAsync()
     {
@@ -231,6 +580,15 @@ else
 
         _warehouseId = Auth.CurrentUser?.DefaultWarehouseId
             ?? Guid.Parse(Config["DefaultWarehouseId"] ?? "10000000-0000-0000-0000-000000000001");
+
+        try
+        {
+            _warehouses = (await Api.GetWarehousesAsync()).ToList();
+        }
+        catch
+        {
+            _warehouses = [];
+        }
 
         await LoadMapAsync();
 
@@ -244,6 +602,8 @@ else
         WedgeProvider.OnPositionChanged += HandlePositionReadingAsync;
         SimWalkProvider.OnPositionChanged += HandlePositionReadingAsync;
 
+        SyncHeaderState();
+
         try
         {
             var activeOps = await HubClient.ConnectAndJoinAsync(_warehouseId);
@@ -256,6 +616,70 @@ else
         {
             _hubStatus = $"Offline ({ex.Message})";
         }
+
+        SyncHeaderState();
+    }
+
+    private void SyncHeaderState()
+    {
+        var badgeText = BuildHeaderBadgeText();
+        var isActive = string.Equals(_hubStatus, "Connected", StringComparison.OrdinalIgnoreCase)
+            || _renderState.ActiveRoute is not null;
+
+        HeaderState.UpdateOperatorHeader(
+            badgeText,
+            isActive,
+            QrCameraProvider.IsRunning,
+            ToggleQrCameraAsync);
+    }
+
+    private string BuildHeaderBadgeText()
+    {
+        if (_renderState.ActiveRoute is { Stops.Count: > 0 } route && _renderState.Map is { } map)
+        {
+            var startZone = ResolveZoneCodeForNode(_startNodeId) ?? "STG";
+            var lastStop = route.Stops[^1];
+            var endZone = ResolveZoneCodeForRack(lastStop.RackId) ?? "DEST";
+            return $"{startZone} → {endZone} Aktif";
+        }
+
+        return string.Equals(_hubStatus, "Connected", StringComparison.OrdinalIgnoreCase)
+            ? "SignalR Aktif"
+            : "Mode Offline";
+    }
+
+    private async Task SwitchWarehouseAsync()
+    {
+        if (SimWalkProvider.IsRunning)
+            await SimWalkProvider.StopAsync();
+
+        _picklist.Clear();
+        _searchResults = [];
+        _searchQuery = string.Empty;
+        _statusMessage = null;
+        _renderState.ActiveRoute = null;
+        _renderState.LiveOperators.Clear();
+        _activeInstructionIndex = 0;
+        _startNodeId = Guid.Empty;
+        _preSimulationStartNodeId = null;
+        ClearHitInfo();
+
+        await LoadMapAsync(force: true);
+        _canvasRef?.FitToScreen();
+
+        try
+        {
+            var activeOps = await HubClient.ConnectAndJoinAsync(_warehouseId);
+            foreach (var op in activeOps)
+                _renderState.LiveOperators[op.UserId] = op;
+            _hubStatus = "Connected";
+        }
+        catch (Exception ex)
+        {
+            _hubStatus = $"Offline ({ex.Message})";
+        }
+
+        SyncHeaderState();
     }
 
     private async Task LoadMapAsync(bool force = false)
@@ -271,18 +695,84 @@ else
             }
         }
         _canvasRef?.Refresh();
+        SyncHeaderState();
     }
 
-    private void SyncStartNode()
+    private async Task SyncVehicleModeAsync()
+    {
+        _renderState.ActiveVehicleMode = _vehicleMode;
+
+        if (Auth.CurrentUser is { } user &&
+            _renderState.LiveOperators.TryGetValue(user.UserId, out var existing))
+        {
+            _renderState.LiveOperators[user.UserId] = existing with { VehicleMode = _vehicleMode };
+        }
+
+        _canvasRef?.Refresh();
+
+        if (_picklist.Count > 0 && _renderState.ActiveRoute is not null)
+            await ComputePicklistRouteAsync();
+    }
+
+    private async Task SyncStartNodeAsync()
+    {
+        if (SimWalkProvider.IsRunning)
+            await SimWalkProvider.StopAsync();
+
+        _preSimulationStartNodeId = _startNodeId;
+        await ResetOperatorPositionToStartNodeAsync();
+    }
+
+    private async Task ResetOperatorPositionToStartNodeAsync(bool syncToHub = true)
     {
         _renderState.StartNodeId = _startNodeId;
+
+        var startNode = _renderState.Map?.Nodes.FirstOrDefault(n => n.Id == _startNodeId);
+        if (startNode is not null && Auth.CurrentUser is { } user)
+        {
+            if (_renderState.LiveOperators.TryGetValue(user.UserId, out var existing))
+            {
+                _renderState.LiveOperators[user.UserId] = existing with
+                {
+                    X = startNode.PosX,
+                    Y = startNode.PosY,
+                    NearestNodeId = startNode.Id,
+                    VehicleMode = _vehicleMode
+                };
+            }
+
+            if (syncToHub && string.Equals(_hubStatus, "Connected", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    await HubClient.SendPositionAsync(new UpdatePositionDto(
+                        _warehouseId,
+                        startNode.PosX,
+                        startNode.PosY,
+                        null,
+                        _vehicleMode));
+                }
+                catch
+                {
+                    // Tetap gunakan update lokal di canvas jika hub sedang tidak siap
+                }
+            }
+        }
+
         _canvasRef?.Refresh();
+        SyncHeaderState();
     }
 
     private void SetViewMode(bool iso)
     {
         _renderState.IsIsometric = iso;
         _canvasRef?.FitToScreen();
+    }
+
+    private void ToggleNodesLayer()
+    {
+        _renderState.ShowNodesAndEdges = !_renderState.ShowNodesAndEdges;
+        _canvasRef?.Refresh();
     }
 
     private async Task HandleSearchKeyUp(KeyboardEventArgs e)
@@ -311,11 +801,31 @@ else
             _picklist.Add(item);
     }
 
-    private void ClearPicklist()
+    private async Task RemoveFromPicklistAsync(InventorySearchResultDto item)
     {
+        _picklist.Remove(item);
+        if (_picklist.Count == 0)
+        {
+            await ClearPicklistAsync();
+        }
+    }
+
+    private async Task ClearPicklistAsync()
+    {
+        if (SimWalkProvider.IsRunning)
+            await SimWalkProvider.StopAsync();
+
         _picklist.Clear();
         _renderState.ActiveRoute = null;
-        _canvasRef?.Refresh();
+        _activeInstructionIndex = 0;
+
+        if (_preSimulationStartNodeId.HasValue)
+        {
+            _startNodeId = _preSimulationStartNodeId.Value;
+            _preSimulationStartNodeId = null;
+        }
+
+        await ResetOperatorPositionToStartNodeAsync();
     }
 
     private async Task NavigateSingleAsync(InventorySearchResultDto item)
@@ -345,47 +855,182 @@ else
         {
             _statusMessage = err;
             _renderState.ActiveRoute = null;
+            _activeInstructionIndex = 0;
         }
         else
         {
             _renderState.ActiveRoute = route;
+            _activeInstructionIndex = 0;
         }
 
         _canvasRef?.Refresh();
+        SyncHeaderState();
     }
 
-    private void HandleCanvasClick(MapHitResult hit)
+    private async Task HandleCanvasClick(MapHitResult hit)
     {
-        _renderState.SelectedRackId = hit.RackId;
-        _renderState.SelectedEdgeId = hit.EdgeId;
-        _renderState.SelectedNodeId = hit.NodeId;
-
         if (hit.Type == MapHitType.Rack && hit.RackId.HasValue)
         {
-            var rack = _renderState.Map?.Racks.FirstOrDefault(r => r.Id == hit.RackId.Value);
-            _hitInfo = rack is not null ? $"Rak {rack.Code} ({rack.BayCount} Bay × {rack.LevelCount} Level)" : null;
+            var clickedRack = _renderState.Map?.Racks.FirstOrDefault(r => r.Id == hit.RackId.Value);
+            if (clickedRack is null) return;
+
+            var defaultSlot = clickedRack.OccupiedSlots?.FirstOrDefault();
+            var bay = hit.Bay ?? defaultSlot?.BayNumber ?? 1;
+
+            // Cari level yang terisi khusus di bay yang diklik (penting untuk mode 2D)
+            var occupiedInBay = clickedRack.OccupiedSlots?
+                .Where(s => s.BayNumber == bay)
+                .Select(s => s.LevelNumber)
+                .OrderBy(l => l)
+                .ToList() ?? [];
+
+            var level = hit.Level ?? (occupiedInBay.Count > 0 ? occupiedInBay[0] : 1);
+
+            // Toggle pull-out jika user mengklik slot yang sama lagi
+            if (_renderState.SelectedRackId == clickedRack.Id &&
+                _renderState.SelectedBay == bay &&
+                (!_renderState.IsIsometric || _renderState.SelectedLevel == level))
+            {
+                ClearHitInfo();
+                return;
+            }
+
+            await SelectSlotAsync(clickedRack, bay, level);
         }
         else if (hit.Type == MapHitType.Edge && hit.EdgeId.HasValue)
         {
+            _renderState.SelectedRackId = null;
+            _renderState.SelectedBay = null;
+            _renderState.SelectedLevel = null;
+            _renderState.SelectedEdgeId = hit.EdgeId;
+            _renderState.SelectedNodeId = null;
+            _selectedLocation = null;
+            _selectedSlotItems = [];
+
             var edge = _renderState.Map?.Edges.FirstOrDefault(e => e.Id == hit.EdgeId.Value);
-            _hitInfo = edge is not null
+            _selectedEdgeInfo = edge is not null
                 ? $"Lorong {edge.AisleName ?? "-"} ({edge.DistanceMeters:0.#}m, Max {edge.MaxWidthMeters:0.#}m{(edge.IsOneWay ? ", One-Way" : "")})"
                 : null;
         }
         else if (hit.Type == MapHitType.Node && hit.NodeId.HasValue)
         {
+            _renderState.SelectedRackId = null;
+            _renderState.SelectedBay = null;
+            _renderState.SelectedLevel = null;
+            _renderState.SelectedEdgeId = null;
+            _renderState.SelectedNodeId = hit.NodeId;
+            _selectedLocation = null;
+            _selectedSlotItems = [];
+
             var node = _renderState.Map?.Nodes.FirstOrDefault(n => n.Id == hit.NodeId.Value);
             if (node is not null)
             {
+                if (SimWalkProvider.IsRunning)
+                    await SimWalkProvider.StopAsync();
+
                 _startNodeId = node.Id;
-                _renderState.StartNodeId = node.Id;
-                _hitInfo = $"Titik awal diubah ke: {node.Label ?? node.NodeType.ToString()}";
+                _preSimulationStartNodeId = node.Id;
+                _selectedEdgeInfo = null;
+                await ResetOperatorPositionToStartNodeAsync();
             }
         }
         else
         {
-            _hitInfo = null;
+            ClearHitInfo();
         }
+    }
+
+    private async Task SwitchSelectedLevelAsync(int level)
+    {
+        if (_selectedLocation is null) return;
+        var rack = _renderState.Map?.Racks.FirstOrDefault(r => r.Id == _selectedLocation.RackId);
+        if (rack is null) return;
+        await SelectSlotAsync(rack, _selectedLocation.Bay, level);
+    }
+
+    private async Task SelectSlotAsync(RackDto rack, int bay, int level)
+    {
+        // Jika slot yang diklik termasuk bagian dari multi-slot bin, arahkan ke anchor bin-nya
+        var coveringSlot = rack.OccupiedSlots?.FirstOrDefault(s =>
+            bay >= s.BayNumber && bay < s.BayNumber + Math.Max(1, s.BaySpan) &&
+            level >= s.LevelNumber && level < s.LevelNumber + Math.Max(1, s.LevelSpan));
+
+        var anchorBay = coveringSlot?.BayNumber ?? bay;
+        var anchorLevel = coveringSlot?.LevelNumber ?? level;
+        var baySpan = Math.Max(1, coveringSlot?.BaySpan ?? 1);
+        var levelSpan = Math.Max(1, coveringSlot?.LevelSpan ?? 1);
+
+        _renderState.SelectedRackId = rack.Id;
+        _renderState.SelectedBay = anchorBay;
+        _renderState.SelectedLevel = anchorLevel;
+        _renderState.SelectedEdgeId = null;
+        _renderState.SelectedNodeId = null;
+
+        var exactLocationCode = $"{rack.Code}-B{anchorBay:D2}-L{anchorLevel}";
+        var displayCode = (baySpan > 1 || levelSpan > 1)
+            ? FormatSpanLocation(rack.Code, anchorBay, anchorLevel, baySpan, levelSpan)
+            : exactLocationCode;
+
+        var zone = _renderState.Map?.Zones.FirstOrDefault(z => z.Id == rack.ZoneId);
+        var zoneLabel = zone is not null ? $"{zone.Code} · {zone.Name}" : "Gudang";
+        var zoneColor = !string.IsNullOrWhiteSpace(zone?.ColorHex) ? zone.ColorHex : "#38bdf8";
+        var occupiedLevels = rack.OccupiedSlots?
+            .Where(s => anchorBay >= s.BayNumber && anchorBay < s.BayNumber + Math.Max(1, s.BaySpan))
+            .SelectMany(s => Enumerable.Range(s.LevelNumber, Math.Max(1, s.LevelSpan)))
+            .ToHashSet() ?? [];
+
+        _selectedEdgeInfo = null;
+        _selectedLocation = new SelectedLocationInfo(
+            rack.Id, rack.Code, anchorBay, anchorLevel, Math.Max(1, rack.LevelCount), occupiedLevels,
+            displayCode, zoneLabel, zoneColor, rack.PosX, rack.PosY);
+
+        _selectedSlotItems = [];
+        _loadingSelectedItems = true;
+        _canvasRef?.Refresh();
+        StateHasChanged();
+
+        _selectedSlotItems = (await Api.SearchInventoryAsync(_warehouseId, exactLocationCode))
+            .Where(x => string.Equals(x.LocationCode, exactLocationCode, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        _loadingSelectedItems = false;
+    }
+
+    private static string FormatItemLocation(InventorySearchResultDto item) =>
+        item.BaySpan <= 1 && item.LevelSpan <= 1
+            ? item.LocationCode
+            : FormatSpanLocation(item.RackCode, item.BayNumber, item.LevelNumber, item.BaySpan, item.LevelSpan);
+
+    private static string FormatStopLocation(RouteStopDto stop)
+    {
+        if (stop.BaySpan <= 1 && stop.LevelSpan <= 1)
+            return stop.LocationCode;
+
+        var dash = stop.LocationCode.IndexOf('-');
+        var rackCode = dash > 0 ? stop.LocationCode[..dash] : stop.LocationCode;
+        var bay = stop.BayNumber > 0 ? stop.BayNumber : WarehouseMapRenderer.ExtractBayNumber(stop.LocationCode);
+        return FormatSpanLocation(rackCode, bay, stop.LevelNumber, stop.BaySpan, stop.LevelSpan);
+    }
+
+    private static string FormatSpanLocation(string rackCode, int bay, int level, int baySpan, int levelSpan)
+    {
+        var bayPart = baySpan > 1 ? $"B{bay:D2}–B{bay + baySpan - 1:D2}" : $"B{bay:D2}";
+        var levelPart = levelSpan > 1 ? $"L{level}–L{level + levelSpan - 1}" : $"L{level}";
+        return $"{rackCode} ({bayPart} · {levelPart})";
+    }
+
+    private void ClearHitInfo()
+    {
+        _selectedEdgeInfo = null;
+        _selectedLocation = null;
+        _selectedSlotItems = [];
+        _loadingSelectedItems = false;
+        _renderState.SelectedRackId = null;
+        _renderState.SelectedBay = null;
+        _renderState.SelectedLevel = null;
+        _renderState.SelectedEdgeId = null;
+        _renderState.SelectedNodeId = null;
+        _canvasRef?.Refresh();
     }
 
     private async Task ReportObstacleOnSelectedEdgeAsync()
@@ -409,15 +1054,20 @@ else
     private void HandleHubStateChanged(string state)
     {
         _hubStatus = state;
-        _ = InvokeAsync(StateHasChanged);
+        _ = InvokeAsync(() =>
+        {
+            SyncHeaderState();
+            StateHasChanged();
+        });
     }
 
     private void HandleOperatorMoved(OperatorPositionDto pos)
     {
         _renderState.LiveOperators[pos.UserId] = pos;
 
-        // Perbarui titik awal jika ini posisi operator sendiri
-        if (pos.UserId == Auth.CurrentUser?.UserId && pos.NearestNodeId.HasValue)
+        if (pos.UserId == Auth.CurrentUser?.UserId &&
+            pos.NearestNodeId.HasValue &&
+            !SimWalkProvider.IsRunning)
         {
             _startNodeId = pos.NearestNodeId.Value;
             _renderState.StartNodeId = _startNodeId;
@@ -426,6 +1076,7 @@ else
         _ = InvokeAsync(() =>
         {
             _canvasRef?.Refresh();
+            SyncHeaderState();
             StateHasChanged();
         });
     }
@@ -434,7 +1085,6 @@ else
     {
         _ = InvokeAsync(async () =>
         {
-            // 1. Perbarui status halangan langsung di peta
             if (_renderState.Map is { } map)
             {
                 var isBlocked = evt.Status == ObstacleStatus.Active;
@@ -448,14 +1098,13 @@ else
                 _renderState.Map = map with { Edges = updatedEdges, Nodes = updatedNodes };
             }
 
-            // 2. Auto-rerouting jika edge yang terblokir termasuk rute aktif
             if (evt.Status == ObstacleStatus.Active &&
                 evt.EdgeId.HasValue &&
                 _renderState.ActiveRoute is { } activeRoute &&
                 activeRoute.EdgeIds.Contains(evt.EdgeId.Value) &&
                 _picklist.Count > 0)
             {
-                _toastMessage = "Lorong terhalang, menghitung ulang rute...";
+                ShowToast("Lorong terhalang", "Menghitung ulang rute alternatif secara otomatis...", isError: true);
                 StateHasChanged();
 
                 await ComputePicklistRouteAsync();
@@ -466,9 +1115,10 @@ else
                     await SimWalkProvider.StartAsync();
                 }
 
-                _toastMessage = _renderState.ActiveRoute is not null
-                    ? "Rute baru ditemukan menghindari halangan."
-                    : "Lorong terhalang dan tidak ada rute alternatif.";
+                if (_renderState.ActiveRoute is not null)
+                    ShowToast("Rute diperbarui", "Rute baru ditemukan menghindari halangan.", isError: false);
+                else
+                    ShowToast("Rute terblokir", "Tidak ada jalur alternatif tersedia saat ini.", isError: true);
             }
 
             _canvasRef?.Refresh();
@@ -485,7 +1135,7 @@ else
         }
         catch (Exception ex)
         {
-            _toastMessage = $"Gagal kirim posisi ({reading.Source}): {ex.Message}";
+            ShowToast("Gagal kirim posisi", $"({reading.Source}) {ex.Message}", isError: true);
             await InvokeAsync(StateHasChanged);
         }
     }
@@ -495,9 +1145,18 @@ else
         if (SimWalkProvider.IsRunning)
         {
             await SimWalkProvider.StopAsync();
+
+            if (_preSimulationStartNodeId.HasValue)
+            {
+                _startNodeId = _preSimulationStartNodeId.Value;
+                _preSimulationStartNodeId = null;
+            }
+
+            await ResetOperatorPositionToStartNodeAsync();
         }
         else if (_renderState.ActiveRoute is not null)
         {
+            _preSimulationStartNodeId = _startNodeId;
             SimWalkProvider.SetRouteWaypoints(_renderState.ActiveRoute.Waypoints);
             await SimWalkProvider.StartAsync();
         }
@@ -508,18 +1167,35 @@ else
         if (QrCameraProvider.IsRunning)
         {
             await QrCameraProvider.StopAsync();
+            _showQrManualPanel = false;
         }
         else
         {
+            _showQrManualPanel = true;
+            StateHasChanged();
             try
             {
                 await QrCameraProvider.StartAsync();
             }
-            catch (Exception ex)
+            catch
             {
-                _toastMessage = $"Kamera QR tidak tersedia: {ex.Message}";
+                ShowToast(
+                    "Kamera QR tidak terdeteksi",
+                    "Gunakan Titik Awal manual atau hubungkan pemindai USB.",
+                    isError: true);
             }
         }
+
+        SyncHeaderState();
+        StateHasChanged();
+    }
+
+    private async Task CloseQrPanelAsync()
+    {
+        if (QrCameraProvider.IsRunning)
+            await QrCameraProvider.StopAsync();
+        _showQrManualPanel = false;
+        SyncHeaderState();
     }
 
     private async Task SendManualQrAsync()
@@ -528,8 +1204,74 @@ else
         await HandlePositionReadingAsync(new PositionReading(null, null, _manualQrInput.Trim(), "Manual QR"));
     }
 
+    private void ShowToast(string title, string message, bool isError)
+    {
+        _toastTitle = title;
+        _toastMessage = message;
+        _toastIsError = isError;
+    }
+
+    private void DismissToast()
+    {
+        _toastTitle = null;
+        _toastMessage = null;
+    }
+
+    private void PrevInstruction()
+    {
+        if (_activeInstructionIndex > 0)
+            _activeInstructionIndex--;
+    }
+
+    private void NextInstruction()
+    {
+        if (_renderState.ActiveRoute is { } r && _activeInstructionIndex < r.Instructions.Count - 1)
+            _activeInstructionIndex++;
+    }
+
+    private string? ResolveZoneNameForRack(Guid rackId)
+    {
+        var map = _renderState.Map;
+        var rack = map?.Racks.FirstOrDefault(r => r.Id == rackId);
+        if (rack is null) return null;
+        var zone = map!.Zones.FirstOrDefault(z => z.Id == rack.ZoneId);
+        return zone?.Name ?? zone?.Code;
+    }
+
+    private string? ResolveZoneCodeForRack(Guid rackId)
+    {
+        var map = _renderState.Map;
+        var rack = map?.Racks.FirstOrDefault(r => r.Id == rackId);
+        if (rack is null) return null;
+        return map!.Zones.FirstOrDefault(z => z.Id == rack.ZoneId)?.Code;
+    }
+
+    private string? ResolveZoneCodeForNode(Guid nodeId)
+    {
+        var map = _renderState.Map;
+        var node = map?.Nodes.FirstOrDefault(n => n.Id == nodeId);
+        if (node is null) return null;
+        var zone = map!.Zones.FirstOrDefault(z =>
+            node.PosX >= z.PosX && node.PosX <= z.PosX + z.WidthMeters &&
+            node.PosY >= z.PosY && node.PosY <= z.PosY + z.HeightMeters);
+        return zone?.Code;
+    }
+
+    private static string FormatNodeOption(NavNodeDto n) =>
+        $"{(string.IsNullOrWhiteSpace(n.Label) ? n.NodeType.ToString() : n.Label)} ({n.PosX:0.#}, {n.PosY:0.#})";
+
+    private static string FormatDuration(int totalSeconds)
+    {
+        if (totalSeconds < 60) return $"{totalSeconds}d";
+        var mins = totalSeconds / 60;
+        var secs = totalSeconds % 60;
+        return secs > 0 ? $"{mins}m {secs}d" : $"{mins}m";
+    }
+
     public async ValueTask DisposeAsync()
     {
+        HeaderState.ClearOperatorHeader();
+
         HubClient.OnConnectionStateChanged -= HandleHubStateChanged;
         HubClient.OnOperatorMoved -= HandleOperatorMoved;
         HubClient.OnObstacleUpdated -= HandleObstacleUpdated;
@@ -542,4 +1284,4 @@ else
         await QrCameraProvider.StopAsync();
         await WedgeProvider.StopAsync();
     }
-}
+}

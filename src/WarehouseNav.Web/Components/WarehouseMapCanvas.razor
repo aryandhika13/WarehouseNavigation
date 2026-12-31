@@ -6,6 +6,7 @@
      @onpointerdown="HandlePointerDown"
      @onpointermove="HandlePointerMove"
      @onpointerup="HandlePointerUp"
+     @onpointerleave="HandleCanvasPointerLeave"
      @onwheel="HandleWheel"
      @onwheel:preventDefault="true">
 
@@ -14,325 +15,186 @@
         {
             var iso = State.IsIsometric;
             var nodeMap = map.Nodes.ToDictionary(n => n.Id);
+            var zoneMap = map.Zones.ToDictionary(z => z.Id);
+            var highlightsByRack = BuildHighlightsByRack();
+            var camScale = _camera.Zoom / WarehouseMapStaticLayer.BaseScale;
 
-            <!-- 1. Lantai Gudang -->
-            var f00 = _camera.WorldToScreen(0, 0, iso);
-            var f10 = _camera.WorldToScreen(map.WidthMeters, 0, iso);
-            var f11 = _camera.WorldToScreen(map.WidthMeters, map.HeightMeters, iso);
-            var f01 = _camera.WorldToScreen(0, map.HeightMeters, iso);
-            <polygon points="@WarehouseMapRenderer.PointsAttr(f00, f10, f11, f01)"
-                     fill="#1e293b" stroke="#475569" stroke-width="2" />
+            <!-- LAYER 1: Static Floor, Grid, Zones, Edges, Nodes & 2.5D/2D Racks (GPU-transformed, skipped during pan/zoom/hover!) -->
+            <g transform="translate(@F(_camera.OffsetX) @F(_camera.OffsetY)) scale(@F(camScale))">
+                <WarehouseMapStaticLayer Map="map"
+                                         IsIsometric="iso"
+                                         ShowGrid="State.ShowGrid"
+                                         ShowNodesAndEdges="State.ShowNodesAndEdges"
+                                         ShowZoneFloorLabels="State.ShowZoneFloorLabels"
+                                         StartNodeId="State.StartNodeId"
+                                         SelectedRackId="State.SelectedRackId"
+                                         SelectedBay="State.SelectedBay"
+                                         SelectedLevel="State.SelectedLevel"
+                                         SelectedEdgeId="State.SelectedEdgeId"
+                                         SelectedNodeId="State.SelectedNodeId"
+                                         InvalidNodeIds="State.InvalidNodeIds"
+                                         InvalidRackIds="State.InvalidRackIds"
+                                         HighlightsByRack="highlightsByRack"
+                                         RenderVersion="_staticRenderVersion"
+                                         OnSlotHover="HandleSlotHover"
+                                         OnRackLeave="ClearHoveredRack" />
+            </g>
 
-            <!-- 2. Grid -->
-            @if (State.ShowGrid)
-            {
-                var step = Math.Max(1.0, map.GridSizeMeters);
-                for (var x = step; x < map.WidthMeters; x += step)
-                {
-                    var a = _camera.WorldToScreen(x, 0, iso);
-                    var b = _camera.WorldToScreen(x, map.HeightMeters, iso);
-                    <line x1="@F(a.X)" y1="@F(a.Y)" x2="@F(b.X)" y2="@F(b.Y)"
-                          stroke="rgba(51,65,85,0.45)" stroke-width="1" />
-                }
-                for (var y = step; y < map.HeightMeters; y += step)
-                {
-                    var a = _camera.WorldToScreen(0, y, iso);
-                    var b = _camera.WorldToScreen(map.WidthMeters, y, iso);
-                    <line x1="@F(a.X)" y1="@F(a.Y)" x2="@F(b.X)" y2="@F(b.Y)"
-                          stroke="rgba(51,65,85,0.45)" stroke-width="1" />
-                }
-            }
-
-            <!-- 3. Zona -->
-            @foreach (var zone in map.Zones)
-            {
-                var z1 = _camera.WorldToScreen(zone.PosX, zone.PosY, iso);
-                var z2 = _camera.WorldToScreen(zone.PosX + zone.WidthMeters, zone.PosY, iso);
-                var z3 = _camera.WorldToScreen(zone.PosX + zone.WidthMeters, zone.PosY + zone.HeightMeters, iso);
-                var z4 = _camera.WorldToScreen(zone.PosX, zone.PosY + zone.HeightMeters, iso);
-                var lbl = _camera.WorldToScreen(zone.PosX + 0.6, zone.PosY + 1.2, iso);
-                var color = string.IsNullOrWhiteSpace(zone.ColorHex) ? "#10b981" : zone.ColorHex;
-
-                <polygon points="@WarehouseMapRenderer.PointsAttr(z1, z2, z3, z4)"
-                         fill="@color" fill-opacity="0.16"
-                         stroke="@color" stroke-opacity="0.65" stroke-width="1.5" />
-                <g>
-                    <polygon points="@WarehouseMapRenderer.PointsAttr(z1, z2, z3, z4)"
-                             fill="@color" fill-opacity="0.16"
-                             stroke="@color" stroke-opacity="0.65" stroke-width="1.5" />
-                    <text x="@F(lbl.X)" y="@F(lbl.Y)" fill="#e2e8f0" fill-opacity="0.85"
-                          font-size="@F(Math.Clamp(_camera.Zoom * 0.6, 10, 15))" font-family="sans-serif">
-                        @($"{zone.Code} — {zone.Name}")
-                    </text>
-                </g>
-            }
-
-            <!-- 4. NavEdges (Lorong, One-Way, Obstacle) -->
-            @if (State.ShowNodesAndEdges)
-            {
-                @foreach (var edge in map.Edges)
-                {
-                    if (!nodeMap.TryGetValue(edge.FromNodeId, out var from) ||
-                        !nodeMap.TryGetValue(edge.ToNodeId, out var to))
-                        continue;
-
-                    var p1 = _camera.WorldToScreen(from.PosX, from.PosY, iso);
-                    var p2 = _camera.WorldToScreen(to.PosX, to.PosY, iso);
-                    var midX = (p1.X + p2.X) * 0.5f;
-                    var midY = (p1.Y + p2.Y) * 0.5f;
-
-                    var isSelected = State.SelectedEdgeId == edge.Id;
-                    var strokeColor = edge.IsBlocked
-                        ? "#ef4444"
-                        : isSelected
-                            ? "#38bdf8"
-                            : edge.IsOneWay ? "#fbbf24" : "#94a3b8";
-                    var strokeW = isSelected ? "4.5" : edge.IsBlocked ? "4" : "2.5";
-
-                    <line x1="@F(p1.X)" y1="@F(p1.Y)" x2="@F(p2.X)" y2="@F(p2.Y)"
-                          stroke="@strokeColor" stroke-width="@strokeW"
-                          stroke-opacity="@(edge.IsBlocked || isSelected ? "1" : "0.7")"
-                          stroke-dasharray="@(edge.IsBlocked ? "6 6" : null)" />
-
-                    @if (edge.IsOneWay && !edge.IsBlocked)
-                    {
-                        <polygon points="@WarehouseMapRenderer.ArrowPoints(p1, p2, midX, midY, 7f)"
-                                 fill="@strokeColor" />
-                    }
-
-                    @if (edge.IsBlocked)
-                    {
-                        <circle cx="@F(midX)" cy="@F(midY)" r="8" fill="#dc2626" />
-                        <line x1="@F(midX - 4)" y1="@F(midY - 4)" x2="@F(midX + 4)" y2="@F(midY + 4)" stroke="#ffffff" stroke-width="2" />
-                        <line x1="@F(midX + 4)" y1="@F(midY - 4)" x2="@F(midX - 4)" y2="@F(midY + 4)" stroke="#ffffff" stroke-width="2" />
-                    }
-                }
-            }
-
-            <!-- 5. Rute Aktif (Animasi Marching Ants CSS) -->
+            <!-- LAYER 2: Active Route (Lightweight screen-space overlay) -->
             @if (State.ActiveRoute is { Waypoints.Count: >= 2 } route)
             {
                 var pts = route.Waypoints
-                    .Select(w => _camera.WorldToScreen(w.X, w.Y, iso, elevationMeters: 0.15))
+                    .Select(w => _camera.WorldToScreen(w.X, w.Y, iso, elevationMeters: 0.12))
                     .ToArray();
                 var polyPoints = WarehouseMapRenderer.PointsAttr(pts);
 
-                <polyline points="@polyPoints" fill="none" stroke="rgba(56,189,248,0.35)"
-                          stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
-                <polyline points="@polyPoints" fill="none" stroke="#38bdf8" class="route-marching-ants"
-                          stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
-
-                @for (var i = 0; i < pts.Length - 1; i++)
-                {
-                    var mx = (pts[i].X + pts[i + 1].X) * 0.5f;
-                    var my = (pts[i].Y + pts[i + 1].Y) * 0.5f;
-                    <polygon points="@WarehouseMapRenderer.ArrowPoints(pts[i], pts[i + 1], mx, my, 7f)" fill="#ffffff" />
-                }
-
-                <circle cx="@F(pts[0].X)" cy="@F(pts[0].Y)" r="7" fill="#22c55e" stroke="#ffffff" stroke-width="2.5" />
-                <circle cx="@F(pts[^1].X)" cy="@F(pts[^1].Y)" r="8" fill="#f97316" stroke="#ffffff" stroke-width="2.5" />
+                <g style="pointer-events: none;">
+                    <polyline points="@polyPoints" fill="none" stroke="rgba(52,211,153,0.22)"
+                              stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+                    <polyline points="@polyPoints" fill="none" stroke="#34d399" class="route-marching-ants"
+                              stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+                    <circle cx="@F(pts[^1].X)" cy="@F(pts[^1].Y)" r="6" fill="#34d399" fill-opacity="0.3" />
+                    <circle cx="@F(pts[^1].X)" cy="@F(pts[^1].Y)" r="3.5" fill="#34d399" stroke="#ffffff" stroke-width="1.5" />
+                </g>
             }
 
-            <!-- 6. NavNodes & QR Checkpoint -->
-            @if (State.ShowNodesAndEdges)
+            <!-- LAYER 3: One-Way Aisle Arrow Badges (Always visible above racks, no heavy SVG filter!) -->
+            @foreach (var edge in map.Edges)
             {
-                @foreach (var node in map.Nodes)
-                {
-                    var p = _camera.WorldToScreen(node.PosX, node.PosY, iso);
-                    var isInvalid = State.InvalidNodeIds.Contains(node.Id);
-                    var isSelected = State.SelectedNodeId == node.Id;
-                    var isStart = State.StartNodeId == node.Id;
+                if (!edge.IsOneWay || edge.IsBlocked)
+                    continue;
 
-                    var fill = isInvalid ? "#ef4444"
-                        : isStart ? "#22c55e"
-                        : !node.IsWalkable ? "#dc2626"
-                        : node.NodeType switch
-                        {
-                            NodeType.QrCheckpoint => "#a855f7",
-                            NodeType.Staging      => "#3b82f6",
-                            NodeType.RackAccess   => "#14b8a6",
-                            _                     => "#cbd5e1"
-                        };
+                if (!nodeMap.TryGetValue(edge.FromNodeId, out var from) ||
+                    !nodeMap.TryGetValue(edge.ToNodeId, out var to))
+                    continue;
 
-                    var r = isSelected || isStart || isInvalid ? 7f : 4.5f;
-                    <circle cx="@F(p.X)" cy="@F(p.Y)" r="@F(r)" fill="@fill" />
+                var p1 = _camera.WorldToScreen(from.PosX, from.PosY, iso, elevationMeters: 0.25);
+                var p2 = _camera.WorldToScreen(to.PosX, to.PosY, iso, elevationMeters: 0.25);
+                var midX = (p1.X + p2.X) * 0.5f;
+                var midY = (p1.Y + p2.Y) * 0.5f;
 
-                    @if (isSelected || isInvalid)
-                    {
-                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="@F(r + 3f)" fill="none" stroke="#ffffff" stroke-width="2" />
-                    }
+                var dx = p2.X - p1.X;
+                var dy = p2.Y - p1.Y;
+                var len = MathF.Sqrt((dx * dx) + (dy * dy));
+                if (len < 1f) continue;
 
-                    @if (!string.IsNullOrWhiteSpace(node.QrCode))
-                    {
-                        <g>
-                            <rect x="@F(p.X - 11)" y="@F(p.Y - 21)" width="22" height="12" rx="3" fill="#7e22ce" />
-                            <text x="@F(p.X)" y="@F(p.Y - 12)" text-anchor="middle" fill="#ffffff" font-size="9" font-family="sans-serif">QR</text>
-                        </g>
-                    }
-                }
+                var ux = dx / len;
+                var uy = dy / len;
+                var tailX = midX - (ux * 4.5f);
+                var tailY = midY - (uy * 4.5f);
+                var tipX = midX + (ux * 5.0f);
+                var tipY = midY + (uy * 5.0f);
+
+                <g style="pointer-events: none;">
+                    <circle cx="@F(midX)" cy="@F(midY)" r="9.5"
+                            fill="#111827" fill-opacity="0.92"
+                            stroke="#f59e0b" stroke-width="1.3" />
+                    <line x1="@F(tailX)" y1="@F(tailY)" x2="@F(tipX - ux * 2.5f)" y2="@F(tipY - uy * 2.5f)"
+                          stroke="#fbbf24" stroke-width="2" stroke-linecap="round" />
+                    <polygon points="@WarehouseMapRenderer.ArrowPoints(p1, p2, tipX, tipY, 5.5f)"
+                             fill="#fbbf24" />
+                </g>
             }
 
-            <!-- 7. Rak (2D Top-Down & 2.5D Isometrik Bertingkat) -->
-            var highlightsByRack = BuildHighlightsByRack();
-            var orderedRacks = iso
-                ? map.Racks.OrderBy(r => r.PosX + r.PosY).ToList()
-                : map.Racks.ToList();
-
-            @foreach (var rack in orderedRacks)
+            <!-- LAYER 4: Operator / Start Marker (Vehicle-Aware: Picker / Forklift / ReachTruck) -->
+            var hasSelfLive = State.CurrentUserId.HasValue && State.LiveOperators.ContainsKey(State.CurrentUserId.Value);
+            @if (!hasSelfLive && State.StartNodeId.HasValue && nodeMap.TryGetValue(State.StartNodeId.Value, out var startNode))
             {
-                var isSelected = State.SelectedRackId == rack.Id;
-                var isInvalid = State.InvalidRackIds.Contains(rack.Id);
-                highlightsByRack.TryGetValue(rack.Id, out var stopHighlights);
-                var isTarget = stopHighlights is { Count: > 0 };
-
-                if (!iso)
-                {
-                    var tl = _camera.WorldToScreen(rack.PosX, rack.PosY, false);
-                    var br = _camera.WorldToScreen(rack.PosX + rack.WidthMeters, rack.PosY + rack.HeightMeters, false);
-                    var w = Math.Max(1f, br.X - tl.X);
-                    var h = Math.Max(1f, br.Y - tl.Y);
-                    var midX = tl.X + (w * 0.5f);
-                    var midY = tl.Y + (h * 0.5f);
-
-                    var fill = isInvalid ? "#991b1b" : isTarget ? "#ea580c" : isSelected ? "#0284c7" : "#334155";
-                    var stroke = isInvalid ? "#f87171" : isSelected || isTarget ? "#ffffff" : "#64748b";
-                    var strokeW = isSelected || isTarget || isInvalid ? "2.5" : "1.5";
-
-                    <rect x="@F(tl.X)" y="@F(tl.Y)" width="@F(w)" height="@F(h)" rx="4"
-                          fill="@fill" stroke="@stroke" stroke-width="@strokeW" />
-
-                    @if (rack.BayCount > 1)
-                    {
-                        var bayStepY = rack.HeightMeters / rack.BayCount;
-                        for (var b = 1; b < rack.BayCount; b++)
-                        {
-                            var y = _camera.WorldToScreen(rack.PosX, rack.PosY + (b * bayStepY), false).Y;
-                            <line x1="@F(tl.X)" y1="@F(y)" x2="@F(br.X)" y2="@F(y)" stroke="rgba(148,163,184,0.35)" stroke-width="1" />
-                        }
-                    }
-
-                    <g>
-                        <rect x="@F(tl.X)" y="@F(tl.Y)" width="@F(w)" height="@F(h)" rx="4"
-                              fill="@fill" stroke="@stroke" stroke-width="@strokeW" />
-
-                        @if (rack.BayCount > 1)
-                        {
-                            var bayStepY = rack.HeightMeters / rack.BayCount;
-                            for (var b = 1; b < rack.BayCount; b++)
-                            {
-                                var y = _camera.WorldToScreen(rack.PosX, rack.PosY + (b * bayStepY), false).Y;
-                                <line x1="@F(tl.X)" y1="@F(y)" x2="@F(br.X)" y2="@F(y)" stroke="rgba(148,163,184,0.35)" stroke-width="1" />
-                            }
-                        }
-
-                        <text x="@F(midX)" y="@F(midY + 4)" text-anchor="middle" fill="#ffffff" font-weight="600"
-                              font-size="@F(Math.Clamp(_camera.Zoom * 0.55, 10, 14))" font-family="sans-serif">@rack.Code</text>
-                    </g>
-
-                    @if (isTarget)
-                    {
-                        var tag = string.Join(", ", stopHighlights!.Select(s => $"B{s.Bay:D2}-L{s.Level}"));
-                        <g>
-                            <rect x="@F(midX - 38)" y="@F(tl.Y - 20)" width="76" height="16" rx="3" fill="rgba(15,23,42,0.9)" />
-                            <text x="@F(midX)" y="@F(tl.Y - 8)" text-anchor="middle" fill="#fb923c" font-size="10" font-weight="700" font-family="sans-serif">@tag</text>
-                        </g>
-                    }
-                }
-                else
-                {
-                    var bayCount = Math.Max(1, rack.BayCount);
-                    var levelCount = Math.Max(1, rack.LevelCount);
-                    var bayStepY = rack.HeightMeters / bayCount;
-
-                    for (var level = 1; level <= levelCount; level++)
-                    {
-                        var z0 = (level - 1) * WarehouseMapRenderer.LevelHeightMeters;
-                        var z1 = level * WarehouseMapRenderer.LevelHeightMeters;
-
-                        for (var bay = 1; bay <= bayCount; bay++)
-                        {
-                            var x0 = rack.PosX;
-                            var x1 = rack.PosX + rack.WidthMeters;
-                            var y0 = rack.PosY + ((bay - 1) * bayStepY);
-                            var y1 = rack.PosY + (bay * bayStepY);
-
-                            var isSlotTarget = stopHighlights?.Any(h => h.Bay == bay && h.Level == level) == true;
-
-                            string topCol, leftCol, rightCol;
-                            if (isSlotTarget)
-                            {
-                                topCol = "#fb923c"; leftCol = "#ea580c"; rightCol = "#c2410c";
-                            }
-                            else if (isInvalid)
-                            {
-                                topCol = "#ef4444"; leftCol = "#b91c1c"; rightCol = "#7f1d1d";
-                            }
-                            else if (isSelected)
-                            {
-                                topCol = "#38bdf8"; leftCol = "#0284c7"; rightCol = "#0369a1";
-                            }
-                            else
-                            {
-                                var s = 55 + (level * 18);
-                                topCol   = $"rgba({s + 25},{s + 35},{s + 55},0.9)";
-                                leftCol  = $"rgba({s},{s + 12},{s + 30},0.9)";
-                                rightCol = $"rgba({s - 15},{s - 5},{s + 12},0.9)";
-                            }
-
-                            var b10 = _camera.WorldToScreen(x1, y0, true, z0);
-                            var b11 = _camera.WorldToScreen(x1, y1, true, z0);
-                            var b01 = _camera.WorldToScreen(x0, y1, true, z0);
-
-                            var t00 = _camera.WorldToScreen(x0, y0, true, z1);
-                            var t10 = _camera.WorldToScreen(x1, y0, true, z1);
-                            var t11 = _camera.WorldToScreen(x1, y1, true, z1);
-                            var t01 = _camera.WorldToScreen(x0, y1, true, z1);
-
-                            var boxStroke = isSlotTarget ? "#facc15" : "rgba(15,23,42,0.7)";
-                            var boxStrokeW = isSlotTarget ? "2" : "1";
-
-                            <polygon points="@WarehouseMapRenderer.PointsAttr(t01, t11, b11, b01)" fill="@leftCol" stroke="@boxStroke" stroke-width="@boxStrokeW" />
-                            <polygon points="@WarehouseMapRenderer.PointsAttr(t10, t11, b11, b10)" fill="@rightCol" stroke="@boxStroke" stroke-width="@boxStrokeW" />
-                            <polygon points="@WarehouseMapRenderer.PointsAttr(t00, t10, t11, t01)" fill="@topCol" stroke="@boxStroke" stroke-width="@boxStrokeW" />
-                        }
-                    }
-
-                    var topCenter = _camera.WorldToScreen(
-                        rack.PosX + (rack.WidthMeters * 0.5),
-                        rack.PosY + (rack.HeightMeters * 0.5),
-                        true,
-                        levelCount * WarehouseMapRenderer.LevelHeightMeters + 0.35);
-
-                    <g>
-                        <text x="@F(topCenter.X)" y="@F(topCenter.Y)" text-anchor="middle" fill="#ffffff" font-weight="600"
-                              font-size="@F(Math.Clamp(_camera.Zoom * 0.55, 10, 14))" font-family="sans-serif">@rack.Code</text>
-                    </g>
-
-                    @if (isTarget)
-                    {
-                        var tag = string.Join(", ", stopHighlights!.Select(h => h.Code));
-                        <g>
-                            <rect x="@F(topCenter.X - 48)" y="@F(topCenter.Y - 28)" width="96" height="16" rx="4" fill="#ea580c" />
-                            <text x="@F(topCenter.X)" y="@F(topCenter.Y - 16)" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700" font-family="sans-serif">@tag</text>
-                        </g>
-                    }
-                }
+                var sp = _camera.WorldToScreen(startNode.PosX, startNode.PosY, iso, elevationMeters: iso ? 0.15 : 0.35);
+                @RenderVehicleMarker(sp, State.ActiveVehicleMode, iso, "#34d399", "#fb923c")
             }
-            <!-- 8. Marker Posisi Live Operator (Real-Time via SignalR) -->
+
             @foreach (var op in State.LiveOperators.Values)
             {
-                var pos = _camera.WorldToScreen(op.X, op.Y, iso, elevationMeters: 0.45);
+                var pos = _camera.WorldToScreen(op.X, op.Y, iso, elevationMeters: iso ? 0.15 : 0.4);
                 var isMe = State.CurrentUserId == op.UserId;
-                var fill = isMe ? "#22c55e" : "#ec4899";
+                var ring = isMe ? "#34d399" : "#f472b6";
+                var iconCol = isMe ? "#fb923c" : "#f472b6";
 
-                <g>
-                    <circle cx="@F(pos.X)" cy="@F(pos.Y)" r="12" fill="@fill" fill-opacity="0.28" />
-                    <circle cx="@F(pos.X)" cy="@F(pos.Y)" r="6.5" fill="@fill" stroke="#ffffff" stroke-width="2" />
-                    <rect x="@F(pos.X - 36)" y="@F(pos.Y - 26)" width="72" height="15" rx="3" fill="rgba(15,23,42,0.9)" />
-                    <text x="@F(pos.X)" y="@F(pos.Y - 15)" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="600" font-family="sans-serif">
-                        @(isMe ? "Saya" : op.Username)
+                <g style="pointer-events: none;">
+                    @RenderVehicleMarker(pos, op.VehicleMode, iso, ring, iconCol)
+                    @if (!isMe)
+                    {
+                        var labelOffsetY = iso && op.VehicleMode != VehicleMode.Picker ? 36f : 28f;
+                        <g>
+                            <rect x="@F(pos.X - 34)" y="@F(pos.Y - labelOffsetY)" width="68" height="15" rx="4" fill="rgba(15,23,42,0.92)" stroke="#334155" stroke-width="1" />
+                            <text x="@F(pos.X)" y="@F(pos.Y - labelOffsetY + 11f)" text-anchor="middle" fill="#e2e8f0" font-size="9" font-weight="600" font-family="Inter, sans-serif">
+                                @op.Username
+                            </text>
+                        </g>
+                    }
+                </g>
+            }
+
+            <!-- LAYER 5: Target & Selected Rack Callout Pills -->
+            @foreach (var rack in map.Racks)
+            {
+                highlightsByRack.TryGetValue(rack.Id, out var stopHighlights);
+                var isTarget = stopHighlights is { Count: > 0 };
+                var isSelected = State.SelectedRackId == rack.Id;
+                if (!isTarget && !isSelected) continue;
+
+                var anchor = GetRackTopAnchor(rack, iso);
+                var label = isTarget
+                    ? string.Join(", ", stopHighlights!.Select(h => FormatSpanLabel(rack.Code, h.Bay, h.Level, h.BaySpan, h.LevelSpan, h.Code)))
+                    : FormatSelectedSpanLabel(rack, State.SelectedBay ?? 1, State.SelectedLevel ?? 1);
+
+                var pillW = Math.Max(78f, (label.Length * 6.8f) + 22f);
+                var pillX = anchor.X - (pillW * 0.5f);
+                var pillY = anchor.Y - 26f;
+
+                <g style="pointer-events: none;">
+                    <rect x="@F(pillX)" y="@F(pillY)" width="@F(pillW)" height="21" rx="10.5"
+                          fill="#111827" stroke="#34d399" stroke-width="1.3" />
+                    <text x="@F(anchor.X)" y="@F(pillY + 14)" text-anchor="middle"
+                          fill="#6ee7b7" font-size="10.5" font-weight="700" font-family="Inter, system-ui, sans-serif">
+                        @label
                     </text>
                 </g>
+            }
+
+            <!-- LAYER 6: Hover Pop-up Tooltip (Lightweight single overlay) -->
+            @if (!_isPointerDown && _hoveredRackId.HasValue)
+            {
+                var hoveredRack = map.Racks.FirstOrDefault(r => r.Id == _hoveredRackId.Value);
+                if (hoveredRack is not null)
+                {
+                    zoneMap.TryGetValue(hoveredRack.ZoneId, out var zone);
+                    var anchor = GetRackTopAnchor(hoveredRack, iso);
+                    var titleText = _hoveredBay.HasValue && _hoveredLevel.HasValue
+                        ? FormatSelectedSpanLabel(hoveredRack, _hoveredBay.Value, _hoveredLevel.Value)
+                        : _hoveredBay.HasValue
+                            ? $"{hoveredRack.Code}-B{_hoveredBay.Value:D2}"
+                            : $"Rak {hoveredRack.Code}";
+
+                    var zoneLabel = zone is not null ? $"{zone.Code} · {zone.Name}" : "Gudang";
+                    var metaText = $"{hoveredRack.BayCount} Bay × {hoveredRack.LevelCount} Level";
+                    var dotColor = ResolveRackZoneColor(zone, hoveredRack.Code);
+
+                    var boxW = Math.Max(136f, Math.Max(titleText.Length * 7.6f + 34f, zoneLabel.Length * 6.0f + 28f));
+                    var boxH = 54f;
+                    var boxX = anchor.X - (boxW * 0.5f);
+                    var boxY = anchor.Y - boxH - 12f;
+
+                    <g style="pointer-events: none;">
+                        <rect x="@F(boxX)" y="@F(boxY)" width="@F(boxW)" height="@F(boxH)" rx="8"
+                              fill="#111827" fill-opacity="0.96" stroke="#38bdf8" stroke-width="1.2" />
+                        <polygon points="@($"{F(anchor.X - 6)},{F(boxY + boxH)} {F(anchor.X + 6)},{F(boxY + boxH)} {F(anchor.X)},{F(boxY + boxH + 7)}")"
+                                 fill="#111827" stroke="#38bdf8" stroke-width="1" />
+                        <line x1="@F(anchor.X - 5.5)" y1="@F(boxY + boxH)" x2="@F(anchor.X + 5.5)" y2="@F(boxY + boxH)"
+                              stroke="#111827" stroke-width="2" />
+                        <circle cx="@F(boxX + 14)" cy="@F(boxY + 17)" r="4" fill="@dotColor" />
+                        <text x="@F(boxX + 24)" y="@F(boxY + 21)" fill="#f8fafc" font-size="11.5" font-weight="700" font-family="Inter, system-ui, sans-serif">
+                            @titleText
+                        </text>
+                        <text x="@F(boxX + 12)" y="@F(boxY + 36)" fill="#94a3b8" font-size="9.5" font-weight="500" font-family="Inter, system-ui, sans-serif">
+                            @zoneLabel
+                        </text>
+                        <text x="@F(boxX + 12)" y="@F(boxY + 48)" fill="#64748b" font-size="8.8" font-weight="600" font-family="Inter, system-ui, sans-serif">
+                            @metaText
+                        </text>
+                    </g>
+                }
             }
         }
     </svg>
@@ -340,7 +202,7 @@
     <div class="map-overlay-controls">
         <button class="btn-map" @onclick="ZoomIn" title="Zoom In">+</button>
         <button class="btn-map" @onclick="ZoomOut" title="Zoom Out">−</button>
-        <button class="btn-map" @onclick="FitToScreen" title="Fit to Screen">Fit</button>
+        <button class="btn-map btn-map-fit" @onclick="FitToScreen" title="Fit to Screen">Fit</button>
     </div>
 </div>
 
@@ -356,11 +218,17 @@
     private const float DefaultViewportW = 960f;
     private const float DefaultViewportH = 620f;
     private bool _hasAutoFitted;
+    private int _staticRenderVersion;
+    private RouteResponseDto? _lastRouteRef;
 
     private bool _isPointerDown;
     private bool _hasDragged;
     private double _lastPointerX;
     private double _lastPointerY;
+
+    private Guid? _hoveredRackId;
+    private int? _hoveredBay;
+    private int? _hoveredLevel;
 
     protected override void OnParametersSet()
     {
@@ -369,6 +237,7 @@
             _camera.FitToScreen(DefaultViewportW, DefaultViewportH, State.Map.WidthMeters, State.Map.HeightMeters, State.IsIsometric);
             _hasAutoFitted = true;
         }
+        SyncStaticVersionIfRouteChanged();
     }
 
     public void Refresh()
@@ -378,6 +247,7 @@
             _camera.FitToScreen(DefaultViewportW, DefaultViewportH, State.Map.WidthMeters, State.Map.HeightMeters, State.IsIsometric);
             _hasAutoFitted = true;
         }
+        SyncStaticVersionIfRouteChanged();
         StateHasChanged();
     }
 
@@ -388,26 +258,242 @@
         StateHasChanged();
     }
 
-    private Dictionary<Guid, List<(int Bay, int Level, string Code)>> BuildHighlightsByRack()
+    private void SyncStaticVersionIfRouteChanged()
     {
-        var dict = new Dictionary<Guid, List<(int Bay, int Level, string Code)>>();
+        if (!ReferenceEquals(_lastRouteRef, State.ActiveRoute))
+        {
+            _lastRouteRef = State.ActiveRoute;
+            _staticRenderVersion++;
+        }
+    }
+
+    private Point2F GetRackTopAnchor(RackDto rack, bool iso)
+    {
+        if (!iso)
+        {
+            var tl = _camera.WorldToScreen(rack.PosX, rack.PosY, false);
+            var br = _camera.WorldToScreen(rack.PosX + rack.WidthMeters, rack.PosY + rack.HeightMeters, false);
+            return new Point2F((tl.X + br.X) * 0.5f, tl.Y - 6f);
+        }
+
+        var totalHeightZ = (Math.Max(1, rack.LevelCount) * WarehouseMapRenderer.LevelHeightMeters) + 0.48;
+        return _camera.WorldToScreen(
+            rack.PosX + (rack.WidthMeters * 0.5),
+            rack.PosY + (rack.HeightMeters * 0.5),
+            true,
+            totalHeightZ);
+    }
+
+    private void HandleSlotHover((Guid RackId, int? Bay, int? Level) slot)
+    {
+        if (_isPointerDown) return;
+        if (_hoveredRackId == slot.RackId && _hoveredBay == slot.Bay && _hoveredLevel == slot.Level)
+            return;
+
+        _hoveredRackId = slot.RackId;
+        _hoveredBay = slot.Bay;
+        _hoveredLevel = slot.Level;
+    }
+
+    private void ClearHoveredRack(Guid rackId)
+    {
+        if (_hoveredRackId != rackId) return;
+        _hoveredRackId = null;
+        _hoveredBay = null;
+        _hoveredLevel = null;
+    }
+
+    private void HandleCanvasPointerLeave()
+    {
+        _isPointerDown = false;
+        _hoveredRackId = null;
+        _hoveredBay = null;
+        _hoveredLevel = null;
+    }
+
+    private Dictionary<Guid, List<(int Bay, int Level, int BaySpan, int LevelSpan, string Code)>> BuildHighlightsByRack()
+    {
+        var dict = new Dictionary<Guid, List<(int Bay, int Level, int BaySpan, int LevelSpan, string Code)>>();
         if (State.ActiveRoute is null) return dict;
 
         foreach (var stop in State.ActiveRoute.Stops)
         {
-            var bay = WarehouseMapRenderer.ExtractBayNumber(stop.LocationCode);
+            var bay = stop.BayNumber > 0 ? stop.BayNumber : WarehouseMapRenderer.ExtractBayNumber(stop.LocationCode);
+            var baySpan = Math.Max(1, stop.BaySpan);
+            var levelSpan = Math.Max(1, stop.LevelSpan);
             if (!dict.TryGetValue(stop.RackId, out var list))
             {
                 list = [];
                 dict[stop.RackId] = list;
             }
-            list.Add((bay, stop.LevelNumber, stop.LocationCode));
+            list.Add((bay, stop.LevelNumber, baySpan, levelSpan, stop.LocationCode));
         }
 
         return dict;
     }
 
+    private static string FormatSpanLabel(string rackCode, int bay, int level, int baySpan, int levelSpan, string fallbackCode)
+    {
+        if (baySpan <= 1 && levelSpan <= 1)
+            return fallbackCode;
+
+        var bayPart = baySpan > 1 ? $"B{bay:D2}–B{bay + baySpan - 1:D2}" : $"B{bay:D2}";
+        var levelPart = levelSpan > 1 ? $"L{level}–L{level + levelSpan - 1}" : $"L{level}";
+        return $"{rackCode} ({bayPart} · {levelPart})";
+    }
+
+    private static string FormatSelectedSpanLabel(RackDto rack, int bay, int level)
+    {
+        var slot = rack.OccupiedSlots?.FirstOrDefault(s =>
+            bay >= s.BayNumber && bay < s.BayNumber + Math.Max(1, s.BaySpan) &&
+            level >= s.LevelNumber && level < s.LevelNumber + Math.Max(1, s.LevelSpan));
+
+        if (slot is null || (slot.BaySpan <= 1 && slot.LevelSpan <= 1))
+            return $"{rack.Code}-B{bay:D2}-L{level}";
+
+        return FormatSpanLabel(rack.Code, slot.BayNumber, slot.LevelNumber, slot.BaySpan, slot.LevelSpan, $"{rack.Code}-B{slot.BayNumber:D2}-L{slot.LevelNumber}");
+    }
+
+    private static string ResolveRackZoneColor(ZoneDto? zone, string rackCode)
+    {
+        if (!string.IsNullOrWhiteSpace(zone?.ColorHex) && zone.ColorHex.StartsWith('#') && zone.ColorHex.Length == 7)
+            return zone.ColorHex;
+
+        var prefix = rackCode.Length > 0 ? char.ToUpperInvariant(rackCode[0]) : 'A';
+        return prefix switch
+        {
+            'A' => "#10b981",
+            'B' => "#f59e0b",
+            'C' => "#a855f7",
+            _   => "#38bdf8"
+        };
+    }
+
     private static string F(double v) => WarehouseMapRenderer.Fmt(v);
+
+    private RenderFragment RenderVehicleMarker(Point2F pos, VehicleMode mode, bool iso, string ringColor, string iconColor) => __builder =>
+    {
+        var x = pos.X;
+        var y = pos.Y;
+
+        if (mode == VehicleMode.Picker)
+        {
+            // Picker: tetap ikon lingkaran avatar orang (2D & 2.5D)
+            <g style="pointer-events: none;">
+                <circle cx="@F(x)" cy="@F(y)" r="15" fill="@ringColor" fill-opacity="0.18" />
+                <circle cx="@F(x)" cy="@F(y)" r="10.5" fill="#111827" stroke="@ringColor" stroke-width="2" />
+                <circle cx="@F(x)" cy="@F(y - 2.5)" r="2.6" fill="@iconColor" />
+                <path d="M @F(x - 4.2) @F(y + 4.8) C @F(x - 4.2) @F(y + 1.5) @F(x + 4.2) @F(y + 1.5) @F(x + 4.2) @F(y + 4.8)"
+                      fill="none" stroke="@iconColor" stroke-width="1.8" stroke-linecap="round" />
+            </g>
+        }
+        else if (!iso)
+        {
+            // Mode 2D: badge lingkaran seperti Picker dengan ikon Forklift / ReachTruck di dalamnya
+            <g style="pointer-events: none;">
+                <circle cx="@F(x)" cy="@F(y)" r="15.5" fill="@ringColor" fill-opacity="0.18" />
+                <circle cx="@F(x)" cy="@F(y)" r="11" fill="#111827" stroke="@ringColor" stroke-width="2" />
+                @if (mode == VehicleMode.Forklift)
+                {
+                    <!-- 2D Forklift icon inside badge -->
+                    <g transform="translate(@F(x - 7.5) @F(y - 6.5))">
+                        <rect x="1.5" y="5.5" width="7.5" height="4.5" rx="1.2" fill="#f59e0b" />
+                        <path d="M 3 5.5 L 4 2.2 L 7.5 2.2 L 8.5 5.5" fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-linejoin="round" />
+                        <line x1="10.2" y1="2" x2="10.2" y2="10.5" stroke="#e2e8f0" stroke-width="1.4" stroke-linecap="round" />
+                        <line x1="10.2" y1="9.8" x2="14.2" y2="9.8" stroke="#e2e8f0" stroke-width="1.4" stroke-linecap="round" />
+                        <circle cx="3.5" cy="10.8" r="1.5" fill="#94a3b8" />
+                        <circle cx="8" cy="10.8" r="1.5" fill="#94a3b8" />
+                    </g>
+                }
+                else
+                {
+                    <!-- 2D ReachTruck icon inside badge (compact body + tall telescopic mast + outrigger leg) -->
+                    <g transform="translate(@F(x - 7.5) @F(y - 7))">
+                        <rect x="1.8" y="5.5" width="5.8" height="5.2" rx="1" fill="#38bdf8" />
+                        <path d="M 2.5 5.5 L 2.5 2.2 L 6.5 2.2 L 6.5 5.5" fill="none" stroke="#7dd3fc" stroke-width="1.2" />
+                        <line x1="8.8" y1="1" x2="8.8" y2="11" stroke="#e2e8f0" stroke-width="1.4" stroke-linecap="round" />
+                        <line x1="10.2" y1="2.2" x2="10.2" y2="9.5" stroke="#94a3b8" stroke-width="1" stroke-linecap="round" />
+                        <line x1="8.8" y1="7.5" x2="13.8" y2="7.5" stroke="#38bdf8" stroke-width="1.3" stroke-linecap="round" />
+                        <line x1="7.2" y1="11.2" x2="13.5" y2="11.2" stroke="#cbd5e1" stroke-width="1.4" stroke-linecap="round" />
+                        <circle cx="3.5" cy="11.6" r="1.3" fill="#94a3b8" />
+                        <circle cx="12.5" cy="11.6" r="1.1" fill="#94a3b8" />
+                    </g>
+                }
+            </g>
+        }
+        else if (mode == VehicleMode.Forklift)
+        {
+            // Mode 2.5D Iso: 3D Isometric Counterbalance Forklift (amber/yellow)
+            <g transform="translate(@F(x) @F(y))" style="pointer-events: none;">
+                <!-- Ground halo ring -->
+                <ellipse cx="0" cy="4" rx="18" ry="10.5" fill="@ringColor" fill-opacity="0.16" stroke="@ringColor" stroke-width="1.2" stroke-opacity="0.65" />
+
+                <!-- Front steel forks extending forward (+X iso right-down) -->
+                <line x1="6" y1="1" x2="16" y2="6.5" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round" />
+                <line x1="2.5" y1="3.2" x2="12.5" y2="8.8" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" />
+
+                <!-- Wheels -->
+                <ellipse cx="-6.5" cy="2.5" rx="3" ry="2.2" fill="#0f172a" stroke="#64748b" stroke-width="1" />
+                <ellipse cx="3" cy="7.5" rx="3.2" ry="2.4" fill="#0f172a" stroke="#64748b" stroke-width="1" />
+
+                <!-- Counterweight & Chassis Body (3D Iso Box) -->
+                <polygon points="-12,-3 -4,-7.5 6,-2 -2,2.5" fill="#fbbf24" stroke="#0f172a" stroke-width="0.7" />
+                <polygon points="-12,-3 -2,2.5 -2,7.5 -12,2" fill="#d97706" stroke="#0f172a" stroke-width="0.7" />
+                <polygon points="-2,2.5 6,-2 6,3 -2,7.5" fill="#b45309" stroke="#0f172a" stroke-width="0.7" />
+
+                <!-- Rear Dark Counterweight Accent -->
+                <polygon points="-12,-3 -9,-4.7 -9,0.5 -12,2" fill="#1e293b" />
+
+                <!-- Overhead Guard Roll-Cage (4 pillars + roof) -->
+                <line x1="-9" y1="-4" x2="-9" y2="-13" stroke="#1e293b" stroke-width="1.5" />
+                <line x1="-2.5" y1="-7.5" x2="-2.5" y2="-16.5" stroke="#1e293b" stroke-width="1.4" />
+                <line x1="2.5" y1="-4.5" x2="2.5" y2="-13.5" stroke="#334155" stroke-width="1.5" />
+                <line x1="-4" y1="-1" x2="-4" y2="-10" stroke="#334155" stroke-width="1.6" />
+                <polygon points="-9.5,-13 -2.5,-16.8 3,-13.6 -4,-9.8" fill="#1e293b" stroke="#64748b" stroke-width="0.9" />
+
+                <!-- Twin Front Vertical Mast -->
+                <line x1="5.5" y1="2.5" x2="5.5" y2="-17" stroke="#94a3b8" stroke-width="1.9" stroke-linecap="round" />
+                <line x1="8.5" y1="0.8" x2="8.5" y2="-18.5" stroke="#e2e8f0" stroke-width="1.9" stroke-linecap="round" />
+                <line x1="5.5" y1="-14" x2="8.5" y2="-15.5" stroke="#cbd5e1" stroke-width="1.3" />
+                <line x1="5.5" y1="-6" x2="8.5" y2="-7.5" stroke="#cbd5e1" stroke-width="1.3" />
+            </g>
+        }
+        else
+        {
+            // Mode 2.5D Iso: 3D Isometric Reach Truck (sky-blue compact chassis + outrigger legs + extra-tall mast)
+            <g transform="translate(@F(x) @F(y))" style="pointer-events: none;">
+                <!-- Ground halo ring -->
+                <ellipse cx="0" cy="4" rx="18" ry="10.5" fill="@ringColor" fill-opacity="0.16" stroke="@ringColor" stroke-width="1.2" stroke-opacity="0.65" />
+
+                <!-- Front Outrigger Support Legs hugging floor -->
+                <line x1="2" y1="3" x2="14.5" y2="9.8" stroke="#64748b" stroke-width="2.4" stroke-linecap="round" />
+                <line x1="6.5" y1="0.5" x2="18.5" y2="7" stroke="#94a3b8" stroke-width="2.4" stroke-linecap="round" />
+
+                <!-- Raised Reach Forks -->
+                <line x1="5" y1="-5" x2="15" y2="0.5" stroke="#38bdf8" stroke-width="1.9" stroke-linecap="round" />
+                <line x1="2" y1="-3.2" x2="12" y2="2.2" stroke="#7dd3fc" stroke-width="1.9" stroke-linecap="round" />
+
+                <!-- Compact Stand-Up Electric Chassis (3D Iso Box) -->
+                <polygon points="-11,-4 -4,-8 3,-4 -4,0" fill="#38bdf8" stroke="#0f172a" stroke-width="0.7" />
+                <polygon points="-11,-4 -4,0 -4,7 -11,3" fill="#0284c7" stroke="#0f172a" stroke-width="0.7" />
+                <polygon points="-4,0 3,-4 3,3 -4,7" fill="#0369a1" stroke="#0f172a" stroke-width="0.7" />
+
+                <!-- Tall Side-Stance Overhead Guard -->
+                <line x1="-9.5" y1="-4.5" x2="-9.5" y2="-15.5" stroke="#334155" stroke-width="1.5" />
+                <line x1="-4" y1="-7.5" x2="-4" y2="-18.5" stroke="#334155" stroke-width="1.4" />
+                <line x1="0.5" y1="-5" x2="0.5" y2="-16" stroke="#475569" stroke-width="1.5" />
+                <line x1="-5" y1="-2" x2="-5" y2="-13" stroke="#475569" stroke-width="1.6" />
+                <polygon points="-10,-15.5 -4,-18.8 1,-16 -5,-12.7" fill="#0f172a" stroke="#38bdf8" stroke-width="0.9" />
+
+                <!-- Extra-Tall Telescopic High-Reach Mast -->
+                <line x1="3.5" y1="2.5" x2="3.5" y2="-23" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" />
+                <line x1="6.5" y1="0.8" x2="6.5" y2="-24.5" stroke="#e2e8f0" stroke-width="1.8" stroke-linecap="round" />
+                <line x1="3.5" y1="-20" x2="6.5" y2="-21.5" stroke="#7dd3fc" stroke-width="1.4" />
+                <line x1="3.5" y1="-12" x2="6.5" y2="-13.5" stroke="#cbd5e1" stroke-width="1.3" />
+                <line x1="3.5" y1="-5" x2="6.5" y2="-6.5" stroke="#cbd5e1" stroke-width="1.3" />
+            </g>
+        }
+    };
 
     private void HandlePointerDown(PointerEventArgs e)
     {
@@ -434,6 +520,7 @@
         {
             var (wx, wy) = _camera.ScreenToWorld((float)e.OffsetX, (float)e.OffsetY, State.IsIsometric);
             await OnWorldDrag.InvokeAsync((wx, wy));
+            _staticRenderVersion++;
         }
         else
         {
@@ -448,8 +535,25 @@
 
         if (!_hasDragged)
         {
-            var hit = _renderer.HitTest((float)e.OffsetX, (float)e.OffsetY, _camera, State);
-            await OnCanvasClick.InvokeAsync(hit);
+            if (_hoveredRackId.HasValue)
+            {
+                var (wx, wy) = _camera.ScreenToWorld((float)e.OffsetX, (float)e.OffsetY, State.IsIsometric);
+                var hit = new MapHitResult(
+                    MapHitType.Rack,
+                    _hoveredRackId.Value,
+                    null,
+                    null,
+                    wx,
+                    wy,
+                    _hoveredBay,
+                    _hoveredLevel);
+                await OnCanvasClick.InvokeAsync(hit);
+            }
+            else
+            {
+                var hit = _renderer.HitTest((float)e.OffsetX, (float)e.OffsetY, _camera, State);
+                await OnCanvasClick.InvokeAsync(hit);
+            }
         }
     }
 

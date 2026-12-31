@@ -18,4 +18,19 @@ public sealed class InventoryController(ISender sender) : ControllerBase
         var results = await sender.Send(new SearchInventoryQuery(warehouseId, q), ct);
         return Ok(results);
     }
-}
+
+    [HttpPost("bins/{binId:guid}/stock")]
+    [Authorize(Roles = "Admin,Supervisor,Operator")]
+    [ProducesResponseType(typeof(BinCapacityInfoDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> AdjustBinStock(
+        Guid binId,
+        [FromBody] AdjustBinStockRequestDto request,
+        CancellationToken ct)
+    {
+        var result = await sender.Send(new AdjustBinStockCommand(binId, request.SkuItemId, request.QuantityDelta), ct);
+        return Ok(result);
+    }
+}

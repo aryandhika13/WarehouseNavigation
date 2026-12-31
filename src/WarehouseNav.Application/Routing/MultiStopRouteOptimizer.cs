@@ -9,7 +9,10 @@ public sealed record TargetStopInput(
     string LocationCode,
     Guid RackId,
     int LevelNumber,
-    Guid AccessNodeId);
+    Guid AccessNodeId,
+    int BayNumber = 1,
+    int BaySpan = 1,
+    int LevelSpan = 1);
 
 public sealed record MultiStopPathResult(
     IReadOnlyList<GraphNode> Nodes,
@@ -189,10 +192,22 @@ public sealed class MultiStopRouteOptimizer(IAStarPathfinder pathfinder) : IMult
     }
 
     private static RouteStopDto ToStopDto(TargetStopInput s) =>
-        new(s.BinId, s.LocationCode, s.RackId, s.LevelNumber);
+        new(s.BinId, s.LocationCode, s.RackId, s.LevelNumber, s.BayNumber, s.BaySpan, s.LevelSpan);
 
     private static Dictionary<Guid, List<string>> BuildStopLabelMap(Dictionary<Guid, List<TargetStopInput>> stopsByNode) =>
         stopsByNode.ToDictionary(
             kv => kv.Key,
-            kv => kv.Value.Select(s => s.LocationCode).ToList());
+            kv => kv.Value.Select(FormatStopLabel).ToList());
+
+    private static string FormatStopLabel(TargetStopInput s)
+    {
+        if (s.BaySpan <= 1 && s.LevelSpan <= 1)
+            return s.LocationCode;
+
+        var dash = s.LocationCode.IndexOf('-');
+        var rackCode = dash > 0 ? s.LocationCode[..dash] : s.LocationCode;
+        var bayPart = s.BaySpan > 1 ? $"B{s.BayNumber:D2}–B{s.BayNumber + s.BaySpan - 1:D2}" : $"B{s.BayNumber:D2}";
+        var levelPart = s.LevelSpan > 1 ? $"L{s.LevelNumber}–L{s.LevelNumber + s.LevelSpan - 1}" : $"L{s.LevelNumber}";
+        return $"{rackCode} ({bayPart} · {levelPart})";
+    }
 }

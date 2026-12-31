@@ -100,6 +100,10 @@ erDiagram
         varchar location_code UK
         int bay_number
         int level_number
+        int bay_span
+        int level_span
+        int max_capacity
+        int low_capacity_threshold_percent
         boolean is_active
     }
 
@@ -268,14 +272,25 @@ CREATE TABLE racks (
 CREATE INDEX ix_racks_warehouse ON racks(warehouse_id);
 CREATE INDEX ix_racks_access_node ON racks(access_node_id);
 
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
 CREATE TABLE storage_bins (
-    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    rack_id           UUID NOT NULL REFERENCES racks(id) ON DELETE CASCADE,
-    location_code     VARCHAR(32) NOT NULL UNIQUE, -- Contoh: 'A02-B03-L3'
-    bay_number        INT NOT NULL CHECK (bay_number > 0),
-    level_number      INT NOT NULL CHECK (level_number > 0),
-    is_active         BOOLEAN NOT NULL DEFAULT TRUE,
-    CONSTRAINT uq_storage_bins_rack_slot UNIQUE (rack_id, bay_number, level_number)
+    id                             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rack_id                        UUID NOT NULL REFERENCES racks(id) ON DELETE CASCADE,
+    location_code                  VARCHAR(32) NOT NULL UNIQUE, -- Contoh: 'A02-B03-L3' (slot awal)
+    bay_number                     INT NOT NULL CHECK (bay_number > 0),
+    level_number                   INT NOT NULL CHECK (level_number > 0),
+    bay_span                       INT NOT NULL DEFAULT 1 CHECK (bay_span > 0),
+    level_span                     INT NOT NULL DEFAULT 1 CHECK (level_span > 0),
+    max_capacity                   INT NOT NULL DEFAULT 100 CHECK (max_capacity > 0),
+    low_capacity_threshold_percent INT NOT NULL DEFAULT 20 CHECK (low_capacity_threshold_percent >= 1 AND low_capacity_threshold_percent <= 99),
+    is_active                      BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT uq_storage_bins_rack_slot UNIQUE (rack_id, bay_number, level_number),
+    CONSTRAINT ex_storage_bins_no_overlap EXCLUDE USING GIST (
+        rack_id WITH =,
+        int4range(bay_number, bay_number + bay_span) WITH &&,
+        int4range(level_number, level_number + level_span) WITH &&
+    ) WHERE (is_active = TRUE)
 );
 
 CREATE TABLE sku_items (

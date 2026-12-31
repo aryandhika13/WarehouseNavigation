@@ -25,4 +25,27 @@ public class WarehouseNavDbContext(DbContextOptions<WarehouseNavDbContext> optio
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(WarehouseNavDbContext).Assembly);
         base.OnModelCreating(modelBuilder);
     }
+
+    public async Task<TResult> ExecuteInBinLockTransactionAsync<TResult>(
+        Guid storageBinId,
+        Func<CancellationToken, Task<TResult>> action,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Database.IsRelational())
+            return await action(cancellationToken);
+
+        await using var tx = await Database.BeginTransactionAsync(cancellationToken);
+
+        if (Database.IsNpgsql())
+        {
+            await Database.ExecuteSqlRawAsync(
+                """SELECT id FROM "WareHouse".storage_bins WHERE id = {0} FOR UPDATE""",
+                [storageBinId],
+                cancellationToken);
+        }
+
+        var result = await action(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return result;
+    }
 }

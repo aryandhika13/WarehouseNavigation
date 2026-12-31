@@ -11,6 +11,7 @@ using WarehouseNav.API.OpenApi;
 using WarehouseNav.Application;
 using WarehouseNav.Application.Common.Exceptions;
 using WarehouseNav.Application.Common.Interfaces;
+using WarehouseNav.Domain.Exceptions;
 using WarehouseNav.Infrastructure;
 using WarehouseNav.Infrastructure.Persistence;
 using ValidationException = FluentValidation.ValidationException;
@@ -113,6 +114,19 @@ app.Use(async (context, next) =>
     {
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
         await context.Response.WriteAsJsonAsync(new { message = ex.Message, errors = ex.Errors });
+    }
+    catch (BinCapacityExceededException ex)
+    {
+        context.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            message = ex.Message,
+            locationCode = ex.LocationCode,
+            maxCapacity = ex.MaxCapacity,
+            usedCapacity = ex.UsedCapacity,
+            remainingCapacity = ex.RemainingCapacity,
+            requestedDelta = ex.RequestedDelta
+        });
     }
     catch (RouteNotFoundException ex)
     {

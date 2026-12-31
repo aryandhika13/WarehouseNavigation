@@ -9,6 +9,7 @@ builder.RootComponents.Add<App>("#app");
 builder.RootComponents.Add<HeadOutlet>("head::after");
 
 builder.Services.AddScoped<AuthStateService>();
+builder.Services.AddScoped<NavigationHeaderState>();
 builder.Services.AddScoped<JwtAuthorizationMessageHandler>();
 
 builder.Services.AddScoped(sp =>
